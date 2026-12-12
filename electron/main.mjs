@@ -154,6 +154,60 @@ function scanAudioFiles(rootFolder) {
   return results;
 }
 
+// ─── Surveillance du dossier de musique ───────────────────────────────────────
+// Le renderer reçoit « library-changed » avec les fichiers ajoutés et retirés.
+let folderWatcher = null;
+let watchTimer = null;
+let lastScanSrcs = new Set();
+
+/** Compare un nouveau scan au précédent et mémorise le nouveau. */
+function diffScan(files) {
+  const next = new Set(files.map(f => f.src));
+  const added = files.filter(f => !lastScanSrcs.has(f.src));
+  const removed = [...lastScanSrcs].filter(src => !next.has(src));
+  lastScanSrcs = next;
+  return { added, removed, total: files.length };
+}
+
+function rememberScan(files) {
+  lastScanSrcs = new Set(files.map(f => f.src));
+}
+
+function stopWatchingFolder() {
+  clearTimeout(watchTimer);
+  folderWatcher?.close();
+  folderWatcher = null;
+}
+
+function startWatchingFolder() {
+  stopWatchingFolder();
+  const folder = store.get("musicFolder");
+  if (!folder || store.get("watchFolder", true) === false) return;
+  try {
+    folderWatcher = fs.watch(folder, { recursive: true }, () => {
+      // Une copie de fichiers produit des dizaines d'événements : on attend que ça se calme
+      clearTimeout(watchTimer);
+      watchTimer = setTimeout(() => {
+        try {
+          const changes = diffScan(scanAudioFiles(folder));
+          if (changes.added.length || changes.removed.length) {
+            console.log(`📂 Dossier modifié : +${changes.added.length} / -${changes.removed.length}`);
+            mainWindow?.webContents.send('library-changed', changes);
+          }
+        } catch (err) {
+          console.warn("Analyse du dossier impossible :", err.message);
+        }
+      }, 1500);
+    });
+    folderWatcher.on('error', (err) => {
+      console.warn("Surveillance du dossier interrompue :", err.message);
+      stopWatchingFolder();
+    });
+  } catch (err) {
+    console.warn("Impossible de surveiller le dossier :", err.message);
+  }
+}
+
 // ─── Cache Métadonnées (en mémoire) ───────────────────────────────────────────
 let metadataCache = {};
 
@@ -369,6 +423,8 @@ app.whenReady().then(() => {
       const files = scanAudioFiles(folderPath);
 
       store.set("musicFolder", folderPath);
+      rememberScan(files);
+      startWatchingFolder();
       return files;
     } catch (error) {
       console.error("Erreur lors de l'ouverture du dossier:", error);
@@ -387,6 +443,8 @@ app.whenReady().then(() => {
       const musics = scanAudioFiles(folder);
       if (musics.length === 0) return { valid: false, reason: "no-music" };
 
+      rememberScan(musics);
+      startWatchingFolder();
       return { valid: true, path: folder, musics };
     } catch (error) {
       if (error.code === 'ENOENT') return { valid: false, reason: "missing" };
@@ -441,6 +499,36 @@ app.whenReady().then(() => {
       console.error("Erreur lors de la sauvegarde du cache métadonnées :", error);
       return { success: false, error: error.message };
     }
+  });
+
+  // ─── Bibliothèque : réanalyse, surveillance, cache des métadonnées ───────────
+
+  ipcMain.handle('rescan-folder', () => {
+    const folder = store.get("musicFolder");
+    if (!folder) return { added: [], removed: [], total: 0 };
+    try {
+      return diffScan(scanAudioFiles(folder));
+    } catch (err) {
+      return { added: [], removed: [], total: 0, error: err.code === 'ENOENT' ? 'missing' : 'error' };
+    }
+  });
+
+  ipcMain.handle('get-watch-folder', () => store.get("watchFolder", true) !== false);
+
+  ipcMain.handle('set-watch-folder', (event, enabled) => {
+    store.set("watchFolder", !!enabled);
+    if (enabled) startWatchingFolder(); else stopWatchingFolder();
+    return !!enabled;
+  });
+
+  ipcMain.handle('clear-metadata-cache', () => {
+    metadataCache = {};
+    try {
+      if (fs.existsSync(metadataCachePath)) fs.unlinkSync(metadataCachePath);
+    } catch (err) {
+      console.warn("Impossible de supprimer le cache métadonnées :", err.message);
+    }
+    return { success: true };
   });
 
   // ─── Cache des paroles ───────────────────────────────────────────────────────

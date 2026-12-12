@@ -21,6 +21,36 @@
                 <p class="row-desc">Les sous-dossiers sont inclus. Formats lus : MP3, FLAC, WAV, OGG, M4A, AAC.</p>
               </div>
             </div>
+            <div class="settings-row">
+              <div class="row-label">
+                <p class="row-title">Surveiller le dossier</p>
+                <p class="row-desc">Les morceaux ajoutés ou supprimés dans le dossier apparaissent sans relancer l'app.</p>
+              </div>
+              <button
+                role="switch" :aria-checked="musicStore.watchFolder"
+                :class="['switch', { 'is-on': musicStore.watchFolder }]"
+                @click="musicStore.setWatchFolder(!musicStore.watchFolder)"
+                aria-label="Surveiller le dossier de musique"
+              ><span></span></button>
+            </div>
+            <div class="settings-row">
+              <div class="row-label">
+                <p class="row-title">Réanalyser le dossier</p>
+                <p class="row-desc">{{ rescanMessage || 'Cherche les morceaux ajoutés ou supprimés depuis la dernière analyse.' }}</p>
+              </div>
+              <button class="btn" :disabled="busy || !musicStore.musicFolder" @click="rescan">
+                {{ busy === 'rescan' ? 'Analyse…' : 'Réanalyser' }}
+              </button>
+            </div>
+            <div class="settings-row">
+              <div class="row-label">
+                <p class="row-title">Relire les informations des morceaux</p>
+                <p class="row-desc">Titres, artistes, albums et pochettes sont relus dans les fichiers. Utile si tu as modifié leurs tags. Peut prendre quelques minutes.</p>
+              </div>
+              <button class="btn" :disabled="busy || musicStore.loadingProgress.isLoading || !musicStore.tracks.length" @click="rebuild">
+                {{ busy === 'rebuild' || musicStore.loadingProgress.isLoading ? `${loadingPct} %` : 'Relire' }}
+              </button>
+            </div>
             <div class="stats">
               <div v-for="stat in stats" :key="stat.label" class="stat">
                 <p class="stat-value">{{ stat.value }}</p>
@@ -264,6 +294,41 @@ const sameColor = (c) => c.toLowerCase() === String(musicStore.mainColor).toLowe
 const setAccent = (color) => {
   musicStore.updateMainColor(color);
   document.documentElement.style.setProperty('--scrollBar-color', color);
+};
+
+// Réanalyse du dossier et relecture des tags
+const busy = ref('');
+const rescanMessage = ref('');
+const loadingPct = computed(() => {
+  const { current, total } = musicStore.loadingProgress;
+  return total ? Math.round((current / total) * 100) : 0;
+});
+const rescan = async () => {
+  busy.value = 'rescan';
+  try {
+    const changes = await musicStore.rescanLibrary();
+    if (changes.error) {
+      rescanMessage.value = 'Le dossier est introuvable. Choisis-en un autre avec « Changer… ».';
+    } else if (!changes.added.length && !changes.removed.length) {
+      rescanMessage.value = 'Aucun changement : la bibliothèque est à jour.';
+    } else {
+      const songs = (n, verb) => `${n} morceau${n > 1 ? 'x' : ''} ${verb}${n > 1 ? 's' : ''}`;
+      const parts = [];
+      if (changes.added.length) parts.push(songs(changes.added.length, 'ajouté'));
+      if (changes.removed.length) parts.push(songs(changes.removed.length, 'retiré'));
+      rescanMessage.value = parts.join(', ') + '.';
+    }
+  } finally {
+    busy.value = '';
+  }
+};
+const rebuild = async () => {
+  busy.value = 'rebuild';
+  try {
+    await musicStore.rebuildMetadata();
+  } finally {
+    busy.value = '';
+  }
 };
 
 const textSizes = [

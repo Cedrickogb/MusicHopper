@@ -107,6 +107,34 @@ const DEFAULT_LYRICS_SETTINGS: LyricsSettings = { onlineSearch: true, textSize: 
 const lyricsInflight = new Map<string, Promise<any>>();
 const electronApi = () => (typeof window !== 'undefined' ? (window as any).electron : undefined);
 
+/** Nom du fichier sans extension, comme le scan du dossier. */
+function fileTitle(src: string): string {
+  return (src.split(/[\\/]/).pop() || src).replace(/\.[^.]+$/, '');
+}
+
+/** Piste minimale (titre = nom du fichier) affichée avant la lecture des tags. */
+function baseTrack(f: { title: string; src: string }): Track {
+  return {
+    id: f.src,
+    title: f.title,
+    artist: '',
+    album: '',
+    cover: '',
+    src: f.src,
+    year: 0,
+    track: '',
+    duration: 0,
+    dateAdded: new Date()
+  };
+}
+
+export interface LibraryChanges {
+  added: { title: string; src: string }[];
+  removed: string[];
+  total?: number;
+  error?: string;
+}
+
 const savedPrefs = readJSON(PLAYBACK_PREFS_KEY, { volume: 0.5, shuffle: false, loop: false });
 
 function readPlayerPosition(): PlayerPosition {
@@ -227,6 +255,10 @@ export const useMusicStore = defineStore("music", {
 
     // Réglages des paroles (recherche en ligne, taille, ouverture en plein écran)
     lyricsSettings: readJSON(LYRICS_SETTINGS_KEY, DEFAULT_LYRICS_SETTINGS) as LyricsSettings,
+
+    // Bibliothèque : surveillance du dossier, et dernier changement à signaler à l'écran
+    watchFolder: true,
+    libraryNotice: null as null | { added: number; removed: number; at: number },
 
     // Reprise au lancement : le lecteur charge le morceau en pause à cette position
     pendingResume: null as null | { position: number },
@@ -363,19 +395,7 @@ export const useMusicStore = defineStore("music", {
       // ── Phase 1 : affichage immédiat ──────────────────────────────────────────
       // L'id d'une piste est son chemin (src) : il reste identique d'un lancement
       // à l'autre, ce qui permet aux playlists de retrouver leurs pistes.
-      const baseTracks: Track[] = rawFiles.map((f) => ({
-        id: f.src,
-        title: f.title,
-        artist: '',
-        album: '',
-        cover: '',
-        src: f.src,
-        year: 0,
-        track: '',
-        duration: 0,
-        dateAdded: new Date()
-      }));
-      this.tracks = baseTracks;
+      this.tracks = rawFiles.map(baseTrack);
 
       // Notifier le composant parent pour naviguer vers /songs immédiatement
       onReady?.();
@@ -408,7 +428,21 @@ export const useMusicStore = defineStore("music", {
       console.log(`📦 ${cachedCount} pistes chargées depuis le cache`);
 
       // ── Phase 3 : charger les métadonnées manquantes par lots ─────────────────
-      const uncachedTracks = this.tracks.filter(t => t.artist === '');
+      await this.enrichTracks(this.tracks.filter(t => t.artist === ''), cachedCount);
+
+      this.loadingProgress = { current: rawFiles.length, total: rawFiles.length, isLoading: false };
+      // Les playlists ont été reconstruites avant la fin du chargement : on leur
+      // applique les métadonnées complètes (artiste, pochette, durée).
+      this.refreshPlaylistTracks();
+      console.log('✅ Chargement progressif terminé');
+    },
+
+    /**
+     * Lit les métadonnées (tags, pochette) des pistes données, par lots de 5,
+     * met à jour la bibliothèque et les enregistre dans le cache persistant.
+     */
+    async enrichTracks(uncachedTracks: Track[], alreadyDone = 0) {
+      const cachedCount = alreadyDone;
       const BATCH_SIZE = 5;
       const newCacheBatch: Record<string, any> = {};
 
@@ -433,7 +467,7 @@ export const useMusicStore = defineStore("music", {
             const coverDataUrl = enriched.cover 
               ? await blobUrlToThumbnail(enriched.cover, 80)
               : null;
-            
+          
             // Libérer le blob URL original (non persistable) pour éviter les fuites mémoire
             if (enriched.cover && enriched.cover.startsWith('blob:')) {
               URL.revokeObjectURL(enriched.cover);
@@ -470,12 +504,85 @@ export const useMusicStore = defineStore("music", {
           console.warn('Impossible de sauvegarder le cache métadonnées :', e);
         }
       }
+    },
 
-      this.loadingProgress = { current: rawFiles.length, total: rawFiles.length, isLoading: false };
-      // Les playlists ont été reconstruites avant la fin du chargement : on leur
-      // applique les métadonnées complètes (artiste, pochette, durée).
+    /**
+     * Applique les fichiers ajoutés ou retirés du dossier (surveillance ou réanalyse).
+     * Le morceau en cours reste jouable même si son fichier a disparu de la liste.
+     */
+    async applyLibraryChanges(changes: LibraryChanges) {
+      const removed = new Set(changes.removed || []);
+      const known = new Set(this.tracks.map(t => t.src));
+      const added = (changes.added || []).filter(f => !known.has(f.src));
+      if (!removed.size && !added.length) return;
+
+      if (removed.size) {
+        const currentId = this.activeTrack?.id;
+        this.tracks = this.tracks.filter(t => !removed.has(t.src));
+        this.activeTracks = this.activeTracks.filter(t => t.id === currentId || !removed.has(t.src));
+        this.playQueue = this.playQueue.filter(t => !removed.has(t.src));
+        const index = this.activeTracks.findIndex(t => t.id === currentId);
+        this.activeTrackId = index >= 0 ? index : null;
+      }
+
+      this.libraryNotice = { added: added.length, removed: removed.size, at: Date.now() };
+
+      if (added.length) {
+        const fresh = added.map(baseTrack);
+        this.tracks.push(...fresh);
+
+        let cachedMap: Record<string, any> = {};
+        try {
+          cachedMap = (await electronApi()?.getCachedMetadata(fresh.map(t => t.src))) || {};
+        } catch { /* pas de cache : les tags seront lus */ }
+        for (const track of fresh) {
+          const cached = cachedMap[track.src];
+          const i = this.tracks.findIndex(t => t.src === track.src);
+          if (cached && i !== -1) this.tracks[i] = { ...this.tracks[i], ...cached };
+        }
+
+        const toRead = this.tracks.filter(t => t.artist === '' && fresh.some(f => f.src === t.src));
+        if (toRead.length) {
+          this.loadingProgress = { current: 0, total: toRead.length, isLoading: true };
+          await this.enrichTracks(toRead);
+          this.loadingProgress = { current: toRead.length, total: toRead.length, isLoading: false };
+        }
+      }
+
       this.refreshPlaylistTracks();
-      console.log('✅ Chargement progressif terminé');
+    },
+
+    /** Relit le dossier et applique les différences. */
+    async rescanLibrary(): Promise<LibraryChanges> {
+      const changes: LibraryChanges = (await electronApi()?.rescanFolder?.()) || { added: [], removed: [] };
+      if (!changes.error) {
+        await this.applyLibraryChanges(changes);
+        if (!changes.added.length && !changes.removed.length) {
+          this.libraryNotice = { added: 0, removed: 0, at: Date.now() };
+        }
+      }
+      return changes;
+    },
+
+    async loadWatchFolderSetting() {
+      const value = await electronApi()?.getWatchFolder?.();
+      if (typeof value === 'boolean') this.watchFolder = value;
+    },
+
+    async setWatchFolder(enabled: boolean) {
+      this.watchFolder = enabled;
+      await electronApi()?.setWatchFolder?.(enabled);
+    },
+
+    /** Vide le cache des métadonnées et relit les tags de tous les fichiers. */
+    async rebuildMetadata() {
+      if (this.loadingProgress.isLoading) return;
+      await electronApi()?.clearMetadataCache?.();
+      this.tracks = this.tracks.map(t => ({ ...baseTrack({ title: fileTitle(t.src), src: t.src }), dateAdded: t.dateAdded }));
+      this.loadingProgress = { current: 0, total: this.tracks.length, isLoading: true };
+      await this.enrichTracks([...this.tracks]);
+      this.loadingProgress = { current: this.tracks.length, total: this.tracks.length, isLoading: false };
+      this.refreshPlaylistTracks();
     },
 
     /** Remplace les copies de pistes des playlists par leur version à jour dans this.tracks. */

@@ -206,3 +206,51 @@ describe('réglages des paroles', () => {
     expect((await store.fetchLyricsWithCache('Artiste', 'Titre')).isSynced).toBe(true)
   })
 })
+
+describe('bibliothèque', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    setActivePinia(createPinia())
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+  })
+
+  it('ajoute et retire les morceaux sans couper le morceau en cours', async () => {
+    mockElectron()
+    const store = useMusicStore()
+    await store.loadTracksProgressively(files)
+    store.playTrack(store.tracks, 1) // B
+    store.addToQueue(store.tracks[2])
+    await store.applyLibraryChanges({
+      added: [{ title: 'D', src: 'file:///music/d.mp3' }],
+      removed: ['file:///music/b.mp3', 'file:///music/sub/c.mp3'],
+    })
+    expect(store.tracks.map(t => t.title)).toEqual(['A', 'D'])
+    expect(store.activeTrack.title).toBe('B')
+    expect(store.activeTracks.map(t => t.title)).toEqual(['A', 'B'])
+    expect(store.activeTrackId).toBe(1)
+    expect(store.playQueue.map(t => t.title)).not.toContain('C')
+    expect(store.libraryNotice).toMatchObject({ added: 1, removed: 2 })
+  })
+
+  it("n'ajoute pas deux fois un fichier déjà connu", async () => {
+    mockElectron()
+    const store = useMusicStore()
+    await store.loadTracksProgressively(files)
+    await store.applyLibraryChanges({ added: [files[0]], removed: [] })
+    expect(store.tracks).toHaveLength(3)
+  })
+
+  it('« Réanalyser » applique les différences renvoyées par le dossier', async () => {
+    mockElectron()
+    ;(window as any).electron.rescanFolder = vi.fn().mockResolvedValue({
+      added: [{ title: 'E', src: 'file:///music/e.mp3' }], removed: [], total: 4,
+    })
+    const store = useMusicStore()
+    await store.loadTracksProgressively(files)
+    const changes = await store.rescanLibrary()
+    expect(changes.added).toHaveLength(1)
+    expect(store.tracks.map(t => t.title)).toContain('E')
+  })
+})

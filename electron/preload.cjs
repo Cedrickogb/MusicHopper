@@ -23,6 +23,17 @@ contextBridge.exposeInMainWorld("electron", {
   getCachedMetadata: (srcList) => ipcRenderer.invoke('get-cached-metadata', srcList),
   saveCachedMetadata: (batchData) => ipcRenderer.invoke('save-cached-metadata', batchData),
 
+  // Bibliothèque : réanalyse, surveillance du dossier, cache des métadonnées
+  rescanFolder: () => ipcRenderer.invoke('rescan-folder'),
+  getWatchFolder: () => ipcRenderer.invoke('get-watch-folder'),
+  setWatchFolder: (enabled) => ipcRenderer.invoke('set-watch-folder', enabled),
+  clearMetadataCache: () => ipcRenderer.invoke('clear-metadata-cache'),
+  onLibraryChanged: (callback) => {
+    const listener = (event, changes) => callback(changes);
+    ipcRenderer.on('library-changed', listener);
+    return () => ipcRenderer.removeListener('library-changed', listener);
+  },
+
   // Cache des paroles sur disque
   getCachedLyrics: (key) => ipcRenderer.invoke('get-cached-lyrics', key),
   saveCachedLyrics: (key, data) => ipcRenderer.invoke('save-cached-lyrics', key, data),

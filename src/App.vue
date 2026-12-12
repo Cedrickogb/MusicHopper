@@ -48,6 +48,14 @@
       ></div>
     </div>
 
+    <!-- Changement dans le dossier de musique (surveillance ou réanalyse) -->
+    <Transition name="toast">
+      <div v-if="libraryToast" :key="musicStore.libraryNotice?.at" class="library-toast" role="status">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="size-4 flex-none" :style="{ color: musicStore.mainColor }"><path fill-rule="evenodd" d="M16.704 4.153a.75.75 0 0 1 .143 1.052l-8 10.5a.75.75 0 0 1-1.127.075l-4.5-4.5a.75.75 0 0 1 1.06-1.06l3.894 3.893 7.48-9.817a.75.75 0 0 1 1.05-.143Z" clip-rule="evenodd" /></svg>
+        <span>{{ libraryToast }}</span>
+      </div>
+    </Transition>
+
     <div v-if="isloading" class="absolute left-0 -top-[10%] flex justify-center items-center w-full h-[110%] bg-black/30 backdrop-blur-md z-10">
         <span :class="`flex text-cyan-600`">
             <svg class="size-40" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><radialGradient id="a12" cx=".66" fx=".66" cy=".3125" fy=".3125" gradientTransform="scale(1.5)"><stop offset="0" stop-color="currentColor"></stop><stop offset=".3" stop-color="currentColor" stop-opacity=".9"></stop><stop offset=".6" stop-color="currentColor" stop-opacity=".6"></stop><stop offset=".8" stop-color="currentColor" stop-opacity=".3"></stop><stop offset="1" stop-color="currentColor" stop-opacity="0"></stop></radialGradient><circle transform-origin="center" fill="none" stroke="url(#a12)" stroke-width="14" stroke-linecap="round" stroke-dasharray="200 1000" stroke-dashoffset="0" cx="100" cy="100" r="70"><animateTransform type="rotate" attributeName="transform" calcMode="spline" dur="2" values="360;0" keyTimes="0;1" keySplines="0 0 1 1" repeatCount="indefinite"></animateTransform></circle><circle transform-origin="center" fill="none" opacity=".2" stroke="currentColor" stroke-width="14" stroke-linecap="round" cx="100" cy="100" r="70"></circle></svg>
@@ -76,7 +84,7 @@
 </template>
 
 <script setup>
-import { onMounted, ref, computed } from 'vue';
+import { onMounted, onUnmounted, ref, computed, watch } from 'vue';
 import { RouterLink, RouterView } from 'vue-router'
 import router from '@/router';
 import SideBar from './components/sideBar.vue';
@@ -127,7 +135,29 @@ const closeWindow = async () => {
   }
 };
 
+// Message bref quand le dossier de musique change
+const libraryToast = ref('');
+let toastTimer = null;
+const songs = (n) => `${n} morceau${n > 1 ? 'x' : ''}`;
+watch(() => musicStore.libraryNotice, (notice) => {
+  if (!notice) return;
+  const parts = [];
+  if (notice.added) parts.push(`${songs(notice.added)} ajouté${notice.added > 1 ? 's' : ''}`);
+  if (notice.removed) parts.push(`${songs(notice.removed)} retiré${notice.removed > 1 ? 's' : ''}`);
+  libraryToast.value = parts.length ? parts.join(' · ') : 'Bibliothèque à jour';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { libraryToast.value = ''; }, 3500);
+});
+
+// Fichiers ajoutés ou retirés du dossier pendant que l'app est ouverte
+const stopLibraryListener = window.electron?.onLibraryChanged?.((changes) => musicStore.applyLibraryChanges(changes));
+onUnmounted(() => {
+  stopLibraryListener?.();
+  clearTimeout(toastTimer);
+});
+
 onMounted(async() => {
+  musicStore.loadWatchFolderSetting();
   document.documentElement.style.setProperty('--scrollBar-color', musicStore.mainColor);
   isloading.value = true
   router.push('/')
@@ -197,5 +227,31 @@ onMounted(async() => {
   background: rgba(0, 0, 0, 0.35);
   border: 1px solid rgba(255, 255, 255, 0.1);
   backdrop-filter: blur(16px);
+}
+
+.library-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 1.25rem;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.55rem 1rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(24, 24, 27, 0.85);
+  backdrop-filter: blur(18px);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.45);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 500;
+  transform: translateX(-50%);
+}
+.toast-enter-active, .toast-leave-active { transition: opacity 0.3s ease, transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.toast-enter-from, .toast-leave-to { opacity: 0; transform: translate(-50%, 12px); }
+@media (prefers-reduced-motion: reduce) {
+  .toast-enter-active, .toast-leave-active { transition: opacity 0.2s ease; }
+  .toast-enter-from, .toast-leave-to { transform: translateX(-50%); }
 }
 </style>

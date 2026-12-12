@@ -197,7 +197,7 @@
 </template>
 
 <script setup>
-import { onMounted, ref, watch, computed } from 'vue';
+import { onMounted, ref, shallowRef, watch, computed } from 'vue';
 import { Howl, Howler } from 'howler';
 import { parseBlob } from "music-metadata-browser";
 import ColorThief from "colorthief"
@@ -224,7 +224,8 @@ const showQueueList = () => musicStore.toggleSidePanel('queue');
 // Variables réactives locales au player
 const fullScreen = ref(false);
 const interval = ref();
-const sound = ref();
+// shallowRef : garder l'objet Howl brut (un ref() le transformerait en proxy)
+const sound = shallowRef();
 const currentTrackColors = ref(['#2d302b', '#bba482', '#736d5b', '#91866d', '#847b6c']);
 const currentTrackMainColor = ref("");
 let mainColor = ref("#0891B2");
@@ -336,38 +337,83 @@ const loadCoverAndColors = async (track) => {
   }
 };
 
+// Son en train de s'éteindre pendant un fondu enchaîné
+let fadingOut = null;
+let fadingOutTimer = null;
+// Durée (ms) du fondu à appliquer au prochain morceau, posée juste avant de passer au suivant
+let pendingCrossfadeMs = 0;
+let crossfadeStarted = false;
+let lastSessionSave = 0;
+// Position à rejoindre au premier « Lecture » après une reprise au lancement
+let resumeSeek = null;
+
+const stopFadingOut = () => {
+  clearTimeout(fadingOutTimer);
+  if (fadingOut) fadingOut.unload();
+  fadingOut = null;
+};
+
 // Initialiser l'audio avec Howler
 const initAudio = async (shouldPlay = false) => {
+  const crossfadeMs = pendingCrossfadeMs;
+  pendingCrossfadeMs = 0;
+  crossfadeStarted = false;
+  clearInterval(interval.value);
+
   if (sound.value) {
-    sound.value.unload();
+    const previous = sound.value;
+    if (crossfadeMs > 0 && previous.playing()) {
+      // Fondu enchaîné : l'ancien morceau s'éteint pendant que le nouveau monte
+      stopFadingOut();
+      fadingOut = previous;
+      previous.fade(previous.volume(), 0, crossfadeMs);
+      fadingOutTimer = setTimeout(stopFadingOut, crossfadeMs + 150);
+    } else {
+      previous.unload();
+    }
   }
 
   const track = musicStore.activeTrack;
   if (!track.src) return;
 
+  // Reprise au lancement : charger en pause à la position mémorisée
+  const resume = musicStore.pendingResume;
+  musicStore.pendingResume = null;
+  resumeSeek = resume && resume.position > 0 ? resume.position : null;
+  if (resume) shouldPlay = false;
+
   // La pochette HD et les couleurs se chargent en parallèle de la lecture
   loadCoverAndColors(track);
 
-  sound.value = new Howl({
+  // Le volume général passe par Howler.volume() ; chaque son reste à 1 (sauf pendant un fondu).
+  // Avant, le volume était appliqué deux fois (son × général).
+  const howl = new Howl({
     src: [toMediaUrl(track.src)],
     html5: true,
-    volume: musicStore.playbackState.volume,
+    volume: crossfadeMs > 0 ? 0 : 1,
     onload() {
-      const dur = sound.value.duration();
-      musicStore.updatePlaybackState({ 
-        duration: dur,
-        isLoading: false 
-      });
+      if (howl !== sound.value) return;
+      const dur = howl.duration();
+      musicStore.updatePlaybackState({ duration: dur, isLoading: false });
+      if (resume && resume.position > 0 && resume.position < dur) {
+        howl.seek(resume.position);
+        musicStore.updatePlaybackState({ currentTime: resume.position, progress: resume.position, isPlaying: false, isPaused: true });
+      }
     },
     onplay() {
+      if (howl !== sound.value) return;
       musicStore.updatePlaybackState({ isPlaying: true, isPaused: false });
+      clearInterval(interval.value);
       interval.value = setInterval(updateProgress, 500);
     },
     onpause() {
+      if (howl !== sound.value) return;
       musicStore.updatePlaybackState({ isPlaying: false, isPaused: true });
       clearInterval(interval.value);
+      musicStore.saveSession();
     },
     onend() {
+      if (howl !== sound.value) return;
       clearInterval(interval.value);
       if (loop.value) {
         play();
@@ -376,24 +422,35 @@ const initAudio = async (shouldPlay = false) => {
       }
     },
     onstop() {
+      if (howl !== sound.value) return;
       clearInterval(interval.value);
-      musicStore.updatePlaybackState({ 
-        isPlaying: false, 
-        isPaused: false, 
-        currentTime: 0, 
-        progress: 0 
+      musicStore.updatePlaybackState({
+        isPlaying: false,
+        isPaused: false,
+        currentTime: 0,
+        progress: 0
       });
     }
   });
+  sound.value = howl;
 
   if (shouldPlay) {
     play();
+    if (crossfadeMs > 0) howl.fade(0, 1, crossfadeMs);
   }
+  musicStore.saveSession();
 };
 
 // Fonctions de contrôle audio
 const play = () => {
   if (!sound.value) return;
+  if (resumeSeek != null) {
+    // Au lancement, le son est chargé en pause : on rejoint la position mémorisée dès qu'il démarre
+    const target = resumeSeek;
+    const howl = sound.value;
+    resumeSeek = null;
+    howl.once('play', () => howl.seek(target));
+  }
   sound.value.play();
 };
 
@@ -406,9 +463,10 @@ const togglePlay = () => {
   if (!sound.value) return;
   
   if (sound.value.playing()) {
+    stopFadingOut();
     sound.value.pause();
   } else {
-    sound.value.play();
+    play();
   }
 };
 
@@ -435,6 +493,7 @@ const setVolume = () => {
 const seek = (event) => {
   if (!sound.value) return;
   const newTime = parseFloat(event.target.value);
+  resumeSeek = null;
   sound.value.seek(newTime);
   musicStore.updatePlaybackState({ 
     currentTime: newTime, 
@@ -446,7 +505,23 @@ const seek = (event) => {
 const updateProgress = () => {
   if (!sound.value) return;
   const time = sound.value.seek() || 0;
-  musicStore.updateProgress(time, sound.value.duration() || 0);
+  const dur = sound.value.duration() || 0;
+  musicStore.updateProgress(time, dur);
+
+  // Position mémorisée régulièrement pour la reprise au lancement
+  if (Date.now() - lastSessionSave > 5000) {
+    lastSessionSave = Date.now();
+    musicStore.saveSession();
+  }
+
+  // Fondu enchaîné : lancer le morceau suivant un peu avant la fin
+  const crossfade = Number(musicStore.playbackSettings.crossfade) || 0;
+  const hasNext = musicStore.playQueue.length > 0 || musicStore.activeTracks.length > 1;
+  if (crossfade > 0 && !crossfadeStarted && !loop.value && hasNext && dur > crossfade * 2 && dur - time <= crossfade) {
+    crossfadeStarted = true;
+    pendingCrossfadeMs = Math.max(500, (dur - time) * 1000);
+    nextTrack();
+  }
 };
 
 // Fonctions utilitaires
@@ -509,6 +584,8 @@ const loadSongColor = () => {
   document.documentElement.style.setProperty('--color5', currentTrackColors.value[4]);
 };
 
+const saveSessionNow = () => musicStore.saveSession();
+
 // Gestion des touches clavier
 const handleKeyPress = (event) => {
   if (event.code === "Escape" && fullScreen.value) {
@@ -524,6 +601,7 @@ const handleKeyPress = (event) => {
 // Lifecycle hooks
 onMounted(async () => {
   window.addEventListener("keydown", handleKeyPress);
+  window.addEventListener("beforeunload", saveSessionNow);
   
   // Initialiser avec la musique active du store
   if (musicStore.activeTrack.src) {
@@ -564,6 +642,8 @@ watch(() => musicStore.mainColor, (color) => {
 import { onUnmounted } from 'vue';
 onUnmounted(() => {
   window.removeEventListener("keydown", handleKeyPress);
+  window.removeEventListener("beforeunload", saveSessionNow);
+  stopFadingOut();
   if (sound.value) {
     sound.value.unload();
   }

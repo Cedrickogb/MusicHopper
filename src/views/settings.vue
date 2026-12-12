@@ -30,6 +30,47 @@
           </div>
         </section>
 
+        <!-- Lecture -->
+        <section class="flex flex-col gap-2">
+          <h2 class="section-title">Lecture</h2>
+          <div class="settings-card">
+            <div class="settings-row settings-row--stack">
+              <div class="flex w-full items-start justify-between gap-4">
+                <div class="row-label">
+                  <p class="row-title">Fondu enchaîné</p>
+                  <p class="row-desc">La fin d'un morceau se fond dans le début du suivant. Désactivé en mode répétition.</p>
+                </div>
+                <span class="flex-none text-sm tabular-nums text-white/70">{{ crossfadeLabel }}</span>
+              </div>
+              <input
+                type="range" min="0" max="12" step="1"
+                :value="musicStore.playbackSettings.crossfade"
+                @input="musicStore.setPlaybackSetting('crossfade', Number($event.target.value))"
+                class="settings-range w-full" :style="{ '--pct': (musicStore.playbackSettings.crossfade / 12) * 100 + '%' }"
+                aria-label="Durée du fondu enchaîné en secondes"
+              />
+            </div>
+            <div class="settings-row">
+              <div class="row-label">
+                <p class="row-title">Reprendre la lecture au lancement</p>
+                <p class="row-desc">Rouvre le dernier morceau, en pause, là où il s'était arrêté, avec sa liste et sa file d'attente.</p>
+              </div>
+              <button
+                role="switch" :aria-checked="musicStore.playbackSettings.resumeOnLaunch"
+                :class="['switch', { 'is-on': musicStore.playbackSettings.resumeOnLaunch }]"
+                @click="musicStore.setPlaybackSetting('resumeOnLaunch', !musicStore.playbackSettings.resumeOnLaunch)"
+                aria-label="Reprendre la lecture au lancement"
+              ><span></span></button>
+            </div>
+            <div class="settings-row">
+              <div class="row-label">
+                <p class="row-title">Volume, aléatoire et répétition</p>
+                <p class="row-desc">Mémorisés automatiquement d'un lancement à l'autre.</p>
+              </div>
+            </div>
+          </div>
+        </section>
+
         <!-- Apparence -->
         <section class="flex flex-col gap-2">
           <h2 class="section-title">Apparence</h2>
@@ -170,6 +211,11 @@ const setAccent = (color) => {
   document.documentElement.style.setProperty('--scrollBar-color', color);
 };
 
+const crossfadeLabel = computed(() => {
+  const s = Number(musicStore.playbackSettings.crossfade) || 0;
+  return s === 0 ? 'Désactivé' : `${s} s`;
+});
+
 const playerPositions = [
   { value: 'top', label: 'En haut' },
   { value: 'bottom', label: 'En bas' },
@@ -250,6 +296,47 @@ const playerPositions = [
 }
 .position-option:hover { background: rgba(255, 255, 255, 0.05); }
 .position-option.is-selected { border-color: var(--accent); background: rgba(255, 255, 255, 0.08); }
+
+.settings-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(to right, var(--accent) var(--pct), rgba(255, 255, 255, 0.18) var(--pct));
+  cursor: pointer;
+}
+.settings-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+}
+
+.switch {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 24px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+  transition: background-color 0.2s ease;
+}
+.switch span {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  transition: transform 0.2s ease;
+}
+.switch.is-on { background: var(--accent); }
+.switch.is-on span { transform: translateX(16px); }
+.switch:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 
 .spinner {
   width: 40px;

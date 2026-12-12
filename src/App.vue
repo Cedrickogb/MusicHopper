@@ -143,6 +143,8 @@ onMounted(async() => {
     await musicStore.loadTracksProgressively(result.musics, async () => {
       // onReady : appelé dès que les titres de base sont prêts (Phase 1 terminée)
       await musicStore.loadPlaylistsFromStorage()
+      // Reprendre le dernier morceau là où il s'était arrêté (en pause)
+      musicStore.restoreSession()
       router.push('/songs')
     });
   } else {

@@ -88,3 +88,56 @@ describe('musicStore', () => {
     vi.restoreAllMocks()
   })
 })
+
+describe('réglages de lecture', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    setActivePinia(createPinia())
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    ;(window as any).fetch = vi.fn().mockRejectedValue(new Error('pas de réseau en test'))
+  })
+
+  it('mémorise volume, aléatoire et répétition', () => {
+    const store = useMusicStore()
+    store.updatePlaybackState({ volume: 0.3 })
+    store.toggleShuffle()
+    store.toggleLoop()
+    expect(JSON.parse(localStorage.getItem('musichopper.playbackPrefs')!)).toEqual({ volume: 0.3, shuffle: true, loop: true })
+  })
+
+  it('mémorise le fondu enchaîné et la reprise au lancement', () => {
+    const store = useMusicStore()
+    store.setPlaybackSetting('crossfade', 6)
+    store.setPlaybackSetting('resumeOnLaunch', false)
+    expect(JSON.parse(localStorage.getItem('musichopper.playbackSettings')!)).toEqual({ crossfade: 6, resumeOnLaunch: false })
+  })
+
+  it('reprend le dernier morceau, en pause, à la position mémorisée', async () => {
+    mockElectron()
+    const first = useMusicStore()
+    await first.loadTracksProgressively(files)
+    first.playTrack(first.tracks, 1)
+    first.updatePlaybackState({ currentTime: 42 })
+    first.saveSession()
+
+    // Nouveau lancement
+    setActivePinia(createPinia())
+    const store = useMusicStore()
+    await store.loadTracksProgressively(files)
+    expect(store.restoreSession()).toBe(true)
+    expect(store.activeTrack.title).toBe('B')
+    expect(store.activeTracks.map(t => t.title)).toEqual(['A', 'B', 'C'])
+    expect(store.pendingResume).toEqual({ position: 42 })
+  })
+
+  it('ne reprend rien si le réglage est coupé', async () => {
+    mockElectron()
+    const store = useMusicStore()
+    await store.loadTracksProgressively(files)
+    store.playTrack(store.tracks, 0)
+    store.saveSession()
+    store.setPlaybackSetting('resumeOnLaunch', false)
+    expect(store.restoreSession()).toBe(false)
+  })
+})

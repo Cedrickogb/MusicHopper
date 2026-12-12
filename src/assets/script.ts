@@ -65,6 +65,37 @@ function writeSetting(key: string, value: string) {
   }
 }
 
+function readJSON<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? { ...fallback, ...JSON.parse(raw) } : fallback;
+  } catch {
+    return fallback;
+  }
+}
+function writeJSON(key: string, value: unknown) {
+  writeSetting(key, JSON.stringify(value));
+}
+
+// Réglages du lot « Lecture »
+export interface PlaybackSettings {
+  crossfade: number;        // durée du fondu enchaîné en secondes (0 = désactivé)
+  resumeOnLaunch: boolean;  // reprendre le dernier morceau au lancement
+}
+const PLAYBACK_SETTINGS_KEY = 'musichopper.playbackSettings';
+const PLAYBACK_PREFS_KEY = 'musichopper.playbackPrefs';   // volume, aléatoire, répétition
+const SESSION_KEY = 'musichopper.session';                // dernier morceau, position, liste en cours
+const DEFAULT_PLAYBACK_SETTINGS: PlaybackSettings = { crossfade: 0, resumeOnLaunch: true };
+
+interface SavedSession {
+  activeIds: string[];
+  trackId: string;
+  position: number;
+  queueIds: string[];
+}
+
+const savedPrefs = readJSON(PLAYBACK_PREFS_KEY, { volume: 0.5, shuffle: false, loop: false });
+
 function readPlayerPosition(): PlayerPosition {
   return readSetting(PLAYER_POSITION_KEY, 'top') === 'bottom' ? 'bottom' : 'top';
 }
@@ -133,7 +164,7 @@ export const useMusicStore = defineStore("music", {
       currentTime: 0,
       duration: 0,
       progress: 0,
-      volume: 0.5,
+      volume: savedPrefs.volume,
       isPlaying: false,
       isPaused: false,
       isLoading: false
@@ -141,8 +172,8 @@ export const useMusicStore = defineStore("music", {
     
     // Options de lecture
     playbackOptions: {
-      shuffle: false,
-      loop: false,
+      shuffle: savedPrefs.shuffle,
+      loop: savedPrefs.loop,
       repeat: 'none' // 'none', 'one', 'all'
     },
     
@@ -175,6 +206,12 @@ export const useMusicStore = defineStore("music", {
 
     // Incrémenté pour demander au lecteur de basculer lecture/pause
     playToggleRequest: 0,
+
+    // Réglages de lecture (fondu enchaîné, reprise au lancement)
+    playbackSettings: readJSON(PLAYBACK_SETTINGS_KEY, DEFAULT_PLAYBACK_SETTINGS) as PlaybackSettings,
+
+    // Reprise au lancement : le lecteur charge le morceau en pause à cette position
+    pendingResume: null as null | { position: number },
 
     // Progression du chargement progressif des métadonnées
     loadingProgress: {
@@ -482,6 +519,59 @@ export const useMusicStore = defineStore("music", {
 
     updatePlaybackState(newState: Partial<PlaybackState>) {
       this.playbackState = { ...this.playbackState, ...newState };
+      if ('volume' in newState) this.savePlaybackPrefs();
+    },
+
+    savePlaybackPrefs() {
+      writeJSON(PLAYBACK_PREFS_KEY, {
+        volume: Number(this.playbackState.volume) || 0,
+        shuffle: this.playbackOptions.shuffle,
+        loop: this.playbackOptions.loop,
+      });
+    },
+
+    setPlaybackSetting<K extends keyof PlaybackSettings>(key: K, value: PlaybackSettings[K]) {
+      this.playbackSettings = { ...this.playbackSettings, [key]: value };
+      writeJSON(PLAYBACK_SETTINGS_KEY, this.playbackSettings);
+      if (key === 'resumeOnLaunch' && !value) writeSetting(SESSION_KEY, '');
+    },
+
+    /** Mémorise le morceau en cours, sa position et la liste, pour la reprise au lancement. */
+    saveSession() {
+      if (!this.playbackSettings.resumeOnLaunch || !this.activeTrack?.src) return;
+      const session: SavedSession = {
+        activeIds: this.activeTracks.map(t => t.id as string),
+        trackId: this.activeTrack.id as string,
+        position: this.playbackState.currentTime || 0,
+        queueIds: this.playQueue.map(t => t.id as string),
+      };
+      writeJSON(SESSION_KEY, session);
+    },
+
+    /**
+     * Recharge la dernière session : même liste, même morceau, en pause à la même position.
+     * Renvoie false s'il n'y a rien à reprendre (réglage coupé, fichiers disparus…).
+     */
+    restoreSession(): boolean {
+      if (!this.playbackSettings.resumeOnLaunch) return false;
+      const session = readJSON<SavedSession | null>(SESSION_KEY, null as any);
+      if (!session?.trackId) return false;
+      const resolve = (ids: string[] = []) => ids.map(id => this.findTrack(id)).filter(Boolean) as Track[];
+      let list = resolve(session.activeIds);
+      const current = this.findTrack(session.trackId);
+      if (!current) return false;
+      if (!list.length) list = [current];
+
+      this.setActiveTracks(list);
+      this.playQueue = resolve(session.queueIds);
+      const index = this.activeTracks.findIndex(t => t.id === current.id);
+      this.activeTrackId = index >= 0 ? index : null;
+      this.activeTrack = { ...current };
+      this.pendingResume = { position: Math.max(0, session.position || 0) };
+      this.playbackState = { ...this.playbackState, currentTime: session.position || 0, progress: session.position || 0 };
+      this.trigger = !this.trigger;
+      this.fetchLyricsForCurrentTrack();
+      return true;
     },
 
     // Demande au lecteur de basculer lecture/pause ; c'est lui qui met à jour l'état
@@ -638,10 +728,12 @@ export const useMusicStore = defineStore("music", {
 
     toggleShuffle() {
       this.playbackOptions.shuffle = !this.playbackOptions.shuffle;
+      this.savePlaybackPrefs();
     },
 
     toggleLoop() {
       this.playbackOptions.loop = !this.playbackOptions.loop;
+      this.savePlaybackPrefs();
     },
 
     addToHistory(track: Track) {

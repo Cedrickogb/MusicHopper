@@ -141,3 +141,68 @@ describe('réglages de lecture', () => {
     expect(store.restoreSession()).toBe(false)
   })
 })
+
+describe('réglages des paroles', () => {
+  const lrclib = { syncedLyrics: '[00:01.00]Bonjour', plainLyrics: 'Bonjour' }
+
+  function mockLyricsDisk(saved: Record<string, any> = {}) {
+    const disk = { ...saved }
+    ;(window as any).electron = {
+      getCachedLyrics: vi.fn(async (key: string) => disk[key] ?? null),
+      saveCachedLyrics: vi.fn(async (key: string, data: any) => { disk[key] = data; return { success: true } }),
+      getLyricsCacheInfo: vi.fn(async () => ({ count: Object.keys(disk).length })),
+      clearLyricsCache: vi.fn(async () => { for (const k of Object.keys(disk)) delete disk[k]; return { success: true } }),
+    }
+    return disk
+  }
+
+  beforeEach(() => {
+    localStorage.clear()
+    setActivePinia(createPinia())
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+  })
+
+  it('garde les paroles trouvées en ligne sur le disque', async () => {
+    const disk = mockLyricsDisk()
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => lrclib })
+    ;(globalThis as any).fetch = fetchMock
+    const store = useMusicStore()
+    const result = await store.fetchLyricsWithCache('Artiste', 'Titre')
+    expect(result.isSynced).toBe(true)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(disk['artiste-titre'].lyrics).toBe(lrclib.syncedLyrics)
+  })
+
+  it('lit le disque avant le réseau', async () => {
+    mockLyricsDisk({ 'artiste-titre': { lyrics: 'x', parsedLyrics: [], source: 'Lrclib.net (Sync)', isSynced: true } })
+    const fetchMock = vi.fn()
+    ;(globalThis as any).fetch = fetchMock
+    const store = useMusicStore()
+    expect((await store.fetchLyricsWithCache('Artiste', 'Titre')).lyrics).toBe('x')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it("n'envoie rien quand la recherche en ligne est désactivée", async () => {
+    mockLyricsDisk()
+    const fetchMock = vi.fn()
+    ;(globalThis as any).fetch = fetchMock
+    const store = useMusicStore()
+    store.setLyricsSetting('onlineSearch', false)
+    expect(await store.fetchLyricsWithCache('Artiste', 'Titre')).toBeNull()
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(JSON.parse(localStorage.getItem('musichopper.lyricsSettings')!).onlineSearch).toBe(false)
+  })
+
+  it('« Réessayer » relance une recherche sans résultat', async () => {
+    mockLyricsDisk()
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: false, status: 500 })
+      .mockResolvedValueOnce({ ok: true, json: async () => lrclib })
+    ;(globalThis as any).fetch = fetchMock
+    const store = useMusicStore()
+    expect(await store.fetchLyricsWithCache('Artiste', 'Titre')).toBeNull()
+    store.forgetMissingLyrics('Artiste', 'Titre')
+    expect((await store.fetchLyricsWithCache('Artiste', 'Titre')).isSynced).toBe(true)
+  })
+})

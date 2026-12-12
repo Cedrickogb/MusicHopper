@@ -22,4 +22,10 @@ contextBridge.exposeInMainWorld("electron", {
   // Cache métadonnées (chargement progressif)
   getCachedMetadata: (srcList) => ipcRenderer.invoke('get-cached-metadata', srcList),
   saveCachedMetadata: (batchData) => ipcRenderer.invoke('save-cached-metadata', batchData),
+
+  // Cache des paroles sur disque
+  getCachedLyrics: (key) => ipcRenderer.invoke('get-cached-lyrics', key),
+  saveCachedLyrics: (key, data) => ipcRenderer.invoke('save-cached-lyrics', key, data),
+  getLyricsCacheInfo: () => ipcRenderer.invoke('get-lyrics-cache-info'),
+  clearLyricsCache: () => ipcRenderer.invoke('clear-lyrics-cache'),
 });

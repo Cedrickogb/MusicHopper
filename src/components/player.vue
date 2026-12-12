@@ -277,9 +277,24 @@ const lcdStyle = computed(() => ({
   '--tint': currentTrackMainColor.value || 'rgb(255, 255, 255)',
 }));
 
+// Panneau ouvert avant le plein écran, rétabli à la sortie si les paroles ont été ouvertes automatiquement
+let panelBeforeFullScreen = undefined;
+
 const openFullScreen = () => {
-  if (hasTrack.value) fullScreen.value = true;
+  if (!hasTrack.value) return;
+  if (musicStore.lyricsSettings.autoOpenInFullscreen && musicStore.sidePanel !== 'lyrics') {
+    panelBeforeFullScreen = musicStore.sidePanel;
+    musicStore.sidePanel = 'lyrics';
+  }
+  fullScreen.value = true;
 };
+
+watch(fullScreen, (open) => {
+  if (open || panelBeforeFullScreen === undefined) return;
+  // Ne rien rétablir si l'utilisateur a lui-même changé de panneau en plein écran
+  if (musicStore.sidePanel === 'lyrics') musicStore.sidePanel = panelBeforeFullScreen;
+  panelBeforeFullScreen = undefined;
+});
 
 // Boutons de fenêtre de la barre de titre du plein écran
 const windowAction = (action) => {

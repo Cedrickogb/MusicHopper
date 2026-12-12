@@ -94,6 +94,19 @@ interface SavedSession {
   queueIds: string[];
 }
 
+// Réglages du lot « Paroles »
+export interface LyricsSettings {
+  onlineSearch: boolean;              // chercher les paroles sur Lrclib.net
+  textSize: 's' | 'm' | 'l';          // taille du texte des paroles
+  autoOpenInFullscreen: boolean;      // ouvrir les paroles en passant en plein écran
+}
+const LYRICS_SETTINGS_KEY = 'musichopper.lyricsSettings';
+const DEFAULT_LYRICS_SETTINGS: LyricsSettings = { onlineSearch: true, textSize: 'm', autoOpenInFullscreen: false };
+
+// Recherches de paroles en cours, pour ne pas lancer deux fois la même requête
+const lyricsInflight = new Map<string, Promise<any>>();
+const electronApi = () => (typeof window !== 'undefined' ? (window as any).electron : undefined);
+
 const savedPrefs = readJSON(PLAYBACK_PREFS_KEY, { volume: 0.5, shuffle: false, loop: false });
 
 function readPlayerPosition(): PlayerPosition {
@@ -158,6 +171,8 @@ export const useMusicStore = defineStore("music", {
       source: ''
     } as { lyrics: string; source: string } | null,
     lyricsLoading: false,
+    // Paroles déjà cherchées pendant la session (null = pas trouvées)
+    lyricsCache: {} as Record<string, any>,
     
     // État de lecture détaillé
     playbackState: {
@@ -209,6 +224,9 @@ export const useMusicStore = defineStore("music", {
 
     // Réglages de lecture (fondu enchaîné, reprise au lancement)
     playbackSettings: readJSON(PLAYBACK_SETTINGS_KEY, DEFAULT_PLAYBACK_SETTINGS) as PlaybackSettings,
+
+    // Réglages des paroles (recherche en ligne, taille, ouverture en plein écran)
+    lyricsSettings: readJSON(LYRICS_SETTINGS_KEY, DEFAULT_LYRICS_SETTINGS) as LyricsSettings,
 
     // Reprise au lancement : le lecteur charge le morceau en pause à cette position
     pendingResume: null as null | { position: number },
@@ -530,6 +548,30 @@ export const useMusicStore = defineStore("music", {
       });
     },
 
+    setLyricsSetting<K extends keyof LyricsSettings>(key: K, value: LyricsSettings[K]) {
+      this.lyricsSettings = { ...this.lyricsSettings, [key]: value };
+      writeJSON(LYRICS_SETTINGS_KEY, this.lyricsSettings);
+      // Réactiver la recherche en ligne : oublier les « pas de paroles » de la session
+      if (key === 'onlineSearch' && value) {
+        for (const k of Object.keys(this.lyricsCache)) if (!this.lyricsCache[k]) delete this.lyricsCache[k];
+      }
+    },
+
+    forgetMissingLyrics(artist?: string, title?: string) {
+      const key = `${(artist || '').toLowerCase().trim()}-${(title || '').toLowerCase().trim()}`;
+      if (!this.lyricsCache[key]) delete this.lyricsCache[key];
+    },
+
+    async getLyricsCacheCount(): Promise<number> {
+      const info = await electronApi()?.getLyricsCacheInfo?.();
+      return info?.count ?? 0;
+    },
+
+    async clearLyricsCache() {
+      this.lyricsCache = {};
+      await electronApi()?.clearLyricsCache?.();
+    },
+
     setPlaybackSetting<K extends keyof PlaybackSettings>(key: K, value: PlaybackSettings[K]) {
       this.playbackSettings = { ...this.playbackSettings, [key]: value };
       writeJSON(PLAYBACK_SETTINGS_KEY, this.playbackSettings);
@@ -809,31 +851,42 @@ export const useMusicStore = defineStore("music", {
       
     //   return lyrics;
     // },
-    lyricsCache: {} as Record<string, any>,
+    /**
+     * Paroles d'un morceau : mémoire, puis disque (écoute hors ligne), puis Lrclib.net
+     * si la recherche en ligne est autorisée dans les réglages.
+     */
     async fetchLyricsWithCache(artist: string, title: string, album?: string, duration?: number) {
-      // 1. On crée une clé unique pour identifier la chanson
-      // On nettoie un peu les chaînes pour éviter les doublons (minuscules, trim)
-      const safeArtist = (artist || "").toLowerCase().trim();
-      const safeTitle = (title || "").toLowerCase().trim();
-      const cacheKey = `${safeArtist}-${safeTitle}`;
-      
-      // 2. CONTRÔLE DU CACHE
-      // On vérifie si la clé existe directement dans l'objet
-      if (this.lyricsCache[cacheKey] !== undefined) {
-        console.log(`✅ Paroles récupérées depuis le cache pour : ${title}`);
-        return this.lyricsCache[cacheKey];
+      const cacheKey = `${(artist || '').toLowerCase().trim()}-${(title || '').toLowerCase().trim()}`;
+
+      if (this.lyricsCache[cacheKey] !== undefined) return this.lyricsCache[cacheKey];
+      const inflight = lyricsInflight.get(cacheKey);
+      if (inflight) return inflight;
+
+      const lookup = (async () => {
+        const fromDisk = await electronApi()?.getCachedLyrics?.(cacheKey).catch(() => null);
+        if (fromDisk) {
+          this.lyricsCache[cacheKey] = fromDisk;
+          return fromDisk;
+        }
+
+        // Hors ligne volontaire : rien n'est envoyé, et on ne mémorise pas l'absence
+        if (!this.lyricsSettings.onlineSearch) return null;
+
+        const lyrics = await LyricsService.fetchLyrics(artist, title, album, duration);
+        // L'absence de résultat reste en mémoire (pas sur disque : ce peut être une coupure réseau)
+        this.lyricsCache[cacheKey] = lyrics;
+        if (lyrics) {
+          await electronApi()?.saveCachedLyrics?.(cacheKey, JSON.parse(JSON.stringify(lyrics))).catch(() => {});
+        }
+        return lyrics;
+      })();
+
+      lyricsInflight.set(cacheKey, lookup);
+      try {
+        return await lookup;
+      } finally {
+        lyricsInflight.delete(cacheKey);
       }
-
-      console.log(`🌍 Recherche des paroles en ligne pour : ${title}`);
-
-      // 3. Si pas en cache, on fait la requête réseau
-      const lyrics = await LyricsService.fetchLyrics(artist, title, album, duration);
-      
-      // 4. MISE EN CACHE
-      // On stocke le résultat (même si c'est null) pour ne pas refaire la requête
-      this.lyricsCache[cacheKey] = lyrics;
-      
-      return lyrics;
     },
 
     // === NOUVELLES ACTIONS POUR PLAYLISTS ===

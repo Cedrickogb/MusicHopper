@@ -1,7 +1,7 @@
 <template>
   <div
     :class="['lyrics-container w-full h-full flex justify-center items-center', props.mini ? 'is-mini' : 'is-full']"
-    :style="{ '--main-color': mainColor }"
+    :style="{ '--main-color': mainColor, '--lyrics-scale': textScale }"
   >
     <div v-if="loading" class="loading">
       <p class="text-white/60 animate-pulse">Recherche des paroles…</p>
@@ -49,7 +49,10 @@
 
     <div v-else class="flex flex-col text-sm text-white justify-center items-center text-center gap-4 opacity-80">
       <p>Aucune parole trouvée pour cette chanson</p>
-      <button @click="searchLyrics" class="px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-full transition-all text-xs uppercase tracking-wider border border-white/20">
+      <p v-if="!musicStore.lyricsSettings.onlineSearch" class="max-w-xs text-xs text-white/50">
+        La recherche en ligne est désactivée dans les réglages : seules les paroles déjà enregistrées s'affichent.
+      </p>
+      <button v-if="musicStore.lyricsSettings.onlineSearch" @click="retrySearch" class="px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-full transition-all text-xs uppercase tracking-wider border border-white/20">
         Réessayer
       </button>
     </div>
@@ -57,7 +60,7 @@
 </template>
 
 <script setup>
-import { ref, watch, onUnmounted } from 'vue';
+import { ref, watch, computed, onUnmounted } from 'vue';
 import { useMusicStore } from '../assets/script';
 
 const props = defineProps({
@@ -119,6 +122,16 @@ const processLyricsWithGaps = (originalLyrics) => {
   }
   
   return newLyrics;
+};
+
+// Taille du texte choisie dans les réglages
+const TEXT_SCALES = { s: 0.82, m: 1, l: 1.22 };
+const textScale = computed(() => TEXT_SCALES[musicStore.lyricsSettings.textSize] ?? 1);
+
+// « Réessayer » : oublier l'absence de résultat mémorisée, puis relancer la recherche
+const retrySearch = () => {
+  musicStore.forgetMissingLyrics(props.currentTrack?.artist, props.currentTrack?.title);
+  searchLyrics();
 };
 
 const searchLyrics = async () => {
@@ -236,7 +249,7 @@ watch(() => musicStore.mainColor, (color) => {
 .lyrics-spacer-bottom { height: 60%; }
 
 .lyrics-line {
-  --line-size: 30px;
+  --line-size: calc(30px * var(--lyrics-scale, 1));
   margin: 0;
   padding: 0.45em 0.5rem;
   border-radius: 10px;
@@ -251,7 +264,7 @@ watch(() => musicStore.mainColor, (color) => {
   cursor: pointer;
   user-select: none;
 }
-.is-mini .lyrics-line { --line-size: 19px; padding: 0.4em 0.35rem; }
+.is-mini .lyrics-line { --line-size: calc(19px * var(--lyrics-scale, 1)); padding: 0.4em 0.35rem; }
 
 /* Lignes non chantées : estompées et légèrement floues selon leur distance */
 .is-synced .lyrics-line { opacity: 0.32; filter: blur(calc(var(--distance) * 0.45px)); transform: scale(0.97); }

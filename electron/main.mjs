@@ -191,6 +191,31 @@ function saveMetadataCacheToDisk() {
   }
 }
 
+// ─── Cache des paroles (sur disque, pour l'écoute hors ligne) ────────────────
+const lyricsCachePath = path.join(app.getPath('userData'), 'lyrics-cache.json');
+let lyricsCache = {};
+let lyricsSaveTimer = null;
+
+function loadLyricsCacheFromDisk() {
+  try {
+    if (fs.existsSync(lyricsCachePath)) {
+      lyricsCache = JSON.parse(fs.readFileSync(lyricsCachePath, 'utf8')) || {};
+    }
+  } catch (err) {
+    console.warn("Impossible de charger le cache des paroles :", err.message);
+    lyricsCache = {};
+  }
+}
+
+// Écriture regroupée : plusieurs morceaux à la suite ne réécrivent le fichier qu'une fois
+function scheduleLyricsCacheSave() {
+  clearTimeout(lyricsSaveTimer);
+  lyricsSaveTimer = setTimeout(() => {
+    fs.promises.writeFile(lyricsCachePath, JSON.stringify(lyricsCache))
+      .catch((err) => console.warn("Impossible de sauvegarder le cache des paroles :", err.message));
+  }, 1000);
+}
+
 // ─── Débug Icônes ──────────────────────────────────────────────────────────────
 function debugIconPaths() {
   const isDev = !app.isPackaged;
@@ -293,6 +318,7 @@ function createWindow() {
 app.whenReady().then(() => {
   // Charger le cache métadonnées au démarrage
   loadMetadataCacheFromDisk();
+  loadLyricsCacheFromDisk();
 
   // Enregistrement du protocole personnalisé
   protocol.handle('app', serveAppFile);
@@ -415,6 +441,27 @@ app.whenReady().then(() => {
       console.error("Erreur lors de la sauvegarde du cache métadonnées :", error);
       return { success: false, error: error.message };
     }
+  });
+
+  // ─── Cache des paroles ───────────────────────────────────────────────────────
+
+  ipcMain.handle('get-cached-lyrics', (event, key) => {
+    return typeof key === 'string' && lyricsCache[key] ? lyricsCache[key] : null;
+  });
+
+  ipcMain.handle('save-cached-lyrics', (event, key, data) => {
+    if (typeof key !== 'string' || !data || typeof data !== 'object') return { success: false };
+    lyricsCache[key] = data;
+    scheduleLyricsCacheSave();
+    return { success: true };
+  });
+
+  ipcMain.handle('get-lyrics-cache-info', () => ({ count: Object.keys(lyricsCache).length }));
+
+  ipcMain.handle('clear-lyrics-cache', () => {
+    lyricsCache = {};
+    scheduleLyricsCacheSave();
+    return { success: true };
   });
 
   // ─── Contrôles de fenêtre ────────────────────────────────────────────────────

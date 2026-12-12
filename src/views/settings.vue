@@ -71,6 +71,61 @@
           </div>
         </section>
 
+        <!-- Paroles -->
+        <section class="flex flex-col gap-2">
+          <h2 class="section-title">Paroles</h2>
+          <div class="settings-card">
+            <div class="settings-row">
+              <div class="row-label">
+                <p class="row-title">Rechercher les paroles en ligne</p>
+                <p class="row-desc">Le titre et l'artiste du morceau sont envoyés à Lrclib.net. Désactivé, seules les paroles déjà enregistrées s'affichent.</p>
+              </div>
+              <button
+                role="switch" :aria-checked="musicStore.lyricsSettings.onlineSearch"
+                :class="['switch', { 'is-on': musicStore.lyricsSettings.onlineSearch }]"
+                @click="musicStore.setLyricsSetting('onlineSearch', !musicStore.lyricsSettings.onlineSearch)"
+                aria-label="Rechercher les paroles en ligne"
+              ><span></span></button>
+            </div>
+            <div class="settings-row">
+              <div class="row-label">
+                <p class="row-title">Taille du texte</p>
+                <p class="row-desc">Dans le panneau latéral et en plein écran.</p>
+              </div>
+              <div class="segmented" role="radiogroup" aria-label="Taille du texte des paroles">
+                <button
+                  v-for="size in textSizes" :key="size.value"
+                  role="radio" :aria-checked="musicStore.lyricsSettings.textSize === size.value"
+                  :class="{ 'is-on': musicStore.lyricsSettings.textSize === size.value }"
+                  @click="musicStore.setLyricsSetting('textSize', size.value)"
+                  :style="{ fontSize: size.preview }"
+                >{{ size.label }}</button>
+              </div>
+            </div>
+            <div class="settings-row">
+              <div class="row-label">
+                <p class="row-title">Afficher les paroles en plein écran</p>
+                <p class="row-desc">Ouvre les paroles à droite quand tu passes en plein écran.</p>
+              </div>
+              <button
+                role="switch" :aria-checked="musicStore.lyricsSettings.autoOpenInFullscreen"
+                :class="['switch', { 'is-on': musicStore.lyricsSettings.autoOpenInFullscreen }]"
+                @click="musicStore.setLyricsSetting('autoOpenInFullscreen', !musicStore.lyricsSettings.autoOpenInFullscreen)"
+                aria-label="Afficher les paroles en plein écran"
+              ><span></span></button>
+            </div>
+            <div class="settings-row">
+              <div class="row-label">
+                <p class="row-title">Paroles enregistrées</p>
+                <p class="row-desc">
+                  {{ lyricsCount === null ? '…' : lyricsCount === 0 ? 'Aucune pour l\'instant.' : lyricsCount > 1 ? `${lyricsCount} morceaux, disponibles hors ligne.` : '1 morceau, disponible hors ligne.' }}
+                </p>
+              </div>
+              <button class="btn btn--quiet" :disabled="!lyricsCount" @click="clearLyrics">Effacer</button>
+            </div>
+          </div>
+        </section>
+
         <!-- Apparence -->
         <section class="flex flex-col gap-2">
           <h2 class="section-title">Apparence</h2>
@@ -211,6 +266,20 @@ const setAccent = (color) => {
   document.documentElement.style.setProperty('--scrollBar-color', color);
 };
 
+const textSizes = [
+  { value: 's', label: 'Petit', preview: '12px' },
+  { value: 'm', label: 'Moyen', preview: '13px' },
+  { value: 'l', label: 'Grand', preview: '15px' },
+];
+
+// Nombre de morceaux dont les paroles sont gardées sur le disque
+const lyricsCount = ref(null);
+musicStore.getLyricsCacheCount().then((n) => { lyricsCount.value = n; });
+const clearLyrics = async () => {
+  await musicStore.clearLyricsCache();
+  lyricsCount.value = await musicStore.getLyricsCacheCount();
+};
+
 const crossfadeLabel = computed(() => {
   const s = Number(musicStore.playbackSettings.crossfade) || 0;
   return s === 0 ? 'Désactivé' : `${s} s`;
@@ -265,6 +334,8 @@ const playerPositions = [
   transition: filter 0.15s ease;
 }
 .btn--primary { background: var(--accent); }
+.btn--quiet { background: rgba(255, 255, 255, 0.1); }
+.btn:disabled { opacity: 0.4; cursor: default; filter: none; }
 .btn:hover { filter: brightness(1.12); }
 
 .swatch {
@@ -313,6 +384,28 @@ const playerPositions = [
   background: #fff;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
 }
+
+.segmented {
+  display: inline-flex;
+  flex: none;
+  padding: 2px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.08);
+}
+.segmented button {
+  min-width: 58px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  color: rgba(255, 255, 255, 0.7);
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+.segmented button:hover { color: #fff; }
+.segmented button.is-on {
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+.segmented button:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 
 .switch {
   position: relative;

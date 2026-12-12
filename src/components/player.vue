@@ -338,44 +338,41 @@ const loop = computed(() => musicStore.playbackOptions.loop);
 // Initialiser Howler avec le volume du store
 Howler.volume(musicStore.playbackState.volume);
 
-// Charger les métadonnées et initialiser l'audio
-const loadMetadata = async (track) => {
+// Pochette en haute résolution de la piste en cours (blob URL à libérer)
+let fullCoverUrl = null;
+let coverRequestId = 0;
+
+/**
+ * Le store contient déjà titre/artiste/album et une miniature. On ne relit le
+ * fichier que pour extraire la pochette en pleine résolution, sans bloquer le
+ * démarrage de la lecture, et en ignorant le résultat si la piste a changé.
+ */
+const loadCoverAndColors = async (track) => {
+  const requestId = ++coverRequestId;
   try {
     if (!track || !track.src) return;
 
-    let currentTrack = { ...track };
+    let cover = track.cover || "./public/Images/black.jpg";
 
-    if (track.src !== "") {
-      const response = await fetch(track.src);
-      const blob = await response.blob();
-      const metadata = await parseBlob(blob);
+    const response = await fetch(track.src);
+    const metadata = await parseBlob(await response.blob(), { duration: false });
+    if (requestId !== coverRequestId) return; // une autre piste a été lancée entre-temps
 
-      currentTrack.title = metadata.common.title || track.title || "Titre inconnu";
-      currentTrack.artist = metadata.common.artist || track.artist || "Artiste inconnu";
-      currentTrack.album = metadata.common.album || track.album || "Album inconnu";
-
-      if (metadata.common.picture && metadata.common.picture.length > 0) {
-        const picture = metadata.common.picture[0];
-        const blobUrl = URL.createObjectURL(new Blob([picture.data], { type: picture.format }));
-        currentTrack.cover = blobUrl;
-      } else {
-        currentTrack.cover = "./public/Images/black.jpg";
+    const picture = metadata.common.picture?.[0];
+    if (picture) {
+      if (fullCoverUrl) URL.revokeObjectURL(fullCoverUrl);
+      fullCoverUrl = URL.createObjectURL(new Blob([picture.data], { type: picture.format }));
+      cover = fullCoverUrl;
+      if (musicStore.activeTrack.src === track.src) {
+        musicStore.activeTrack = { ...musicStore.activeTrack, cover };
       }
-
-      // Mettre à jour le store avec les métadonnées complètes
-      musicStore.activeTrack = currentTrack;
     }
 
-    // Charger les couleurs
-    if (currentTrack.cover) {
-      currentTrackColors.value = await getPaletteColor(currentTrack.cover);
-      currentTrackMainColor.value = await getDominantColor(currentTrack.cover);
-      loadSongColor();
-    }
-
-    return currentTrack;
+    currentTrackColors.value = await getPaletteColor(cover);
+    currentTrackMainColor.value = await getDominantColor(cover);
+    if (requestId === coverRequestId) loadSongColor();
   } catch (error) {
-    console.error("Erreur lors du chargement des métadonnées :", error);
+    console.error("Erreur lors du chargement de la pochette :", error);
   }
 };
 
@@ -388,8 +385,8 @@ const initAudio = async (shouldPlay = false) => {
   const track = musicStore.activeTrack;
   if (!track.src) return;
 
-  // Charger les métadonnées d'abord
-  await loadMetadata(track);
+  // La pochette HD et les couleurs se chargent en parallèle de la lecture
+  loadCoverAndColors(track);
 
   sound.value = new Howl({
     src: [track.src],
@@ -621,8 +618,7 @@ watch(() => musicStore.playbackState.volume, (newVolume) => {
 });
 
 watch(() => musicStore.mainColor, (color) => {
-  mainColor = color;
-  console.log("Main color updated:", mainColor);
+  mainColor.value = color;
 
   const slider1 = document.getElementById('slider1');
   const fill1 = document.getElementById('fill1');
@@ -654,6 +650,9 @@ onUnmounted(() => {
   window.removeEventListener("keydown", handleKeyPress);
   if (sound.value) {
     sound.value.unload();
+  }
+  if (fullCoverUrl) {
+    URL.revokeObjectURL(fullCoverUrl);
   }
   if (interval.value) {
     clearInterval(interval.value);

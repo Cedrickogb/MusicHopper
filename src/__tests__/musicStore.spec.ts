@@ -1,0 +1,86 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { setActivePinia, createPinia } from 'pinia'
+import { useMusicStore } from '@/assets/script'
+
+const files = [
+  { title: 'A', src: 'file:///music/a.mp3' },
+  { title: 'B', src: 'file:///music/b.mp3' },
+  { title: 'C', src: 'file:///music/sub/c.mp3' },
+]
+
+function mockElectron(savedPlaylists: any = null) {
+  const savePlaylists = vi.fn().mockResolvedValue({ success: true })
+  ;(window as any).electron = {
+    getCachedMetadata: vi.fn().mockResolvedValue({}),
+    saveCachedMetadata: vi.fn().mockResolvedValue({ success: true }),
+    readFile: vi.fn().mockRejectedValue(new Error('pas de fichier en test')),
+    loadPlaylists: vi.fn().mockResolvedValue(savedPlaylists),
+    savePlaylists,
+  }
+  return { savePlaylists }
+}
+
+describe('musicStore', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+  })
+
+  it('utilise le chemin du fichier comme id stable', async () => {
+    mockElectron()
+    const store = useMusicStore()
+    await store.loadTracksProgressively(files)
+    expect(store.tracks.map(t => t.id)).toEqual(files.map(f => f.src))
+  })
+
+  it('retrouve les playlists sauvegardées avec les ids stables', async () => {
+    mockElectron([
+      { id: 'favorites', name: 'Favoris', isDefault: true, dateCreated: 0, dateModified: 0,
+        tracks: [{ id: 'file:///music/b.mp3', dateAdded: 0 }] },
+    ])
+    const store = useMusicStore()
+    await store.loadTracksProgressively(files, () => store.loadPlaylistsFromStorage())
+    expect(store.getPlaylistById('favorites')!.tracks.map(t => t.title)).toEqual(['B'])
+  })
+
+  it('migre les anciens ids track_<index>_<timestamp> et réécrit le fichier', async () => {
+    const { savePlaylists } = mockElectron([
+      { id: 'p1', name: 'Ma playlist', dateCreated: 0, dateModified: 0,
+        tracks: [{ id: 'track_2_1700000000000', dateAdded: 0 }, { id: 'track_0_1700000000000', dateAdded: 0 }] },
+    ])
+    const store = useMusicStore()
+    await store.loadTracksProgressively(files, () => store.loadPlaylistsFromStorage())
+    expect(store.getPlaylistById('p1')!.tracks.map(t => t.id)).toEqual([files[2].src, files[0].src])
+    const saved = savePlaylists.mock.calls.at(-1)![0]
+    expect(saved.find((p: any) => p.id === 'p1').tracks.map((t: any) => t.id)).toEqual([files[2].src, files[0].src])
+  })
+
+  it("l'aléatoire ne rejoue jamais la piste en cours", () => {
+    mockElectron()
+    const store = useMusicStore()
+    store.fetchLyricsForCurrentTrack = vi.fn() as any
+    store.toggleShuffle()
+    store.playTrack(files.map(f => ({ ...f, id: f.src })) as any, 0)
+    for (let i = 0; i < 50; i++) {
+      const before = store.activeTrackId
+      store.nextTrack()
+      expect(store.activeTrackId).not.toBe(before)
+    }
+  })
+
+  it("« précédent » en aléatoire revient aux pistes réellement jouées", () => {
+    mockElectron()
+    const store = useMusicStore()
+    store.fetchLyricsForCurrentTrack = vi.fn() as any
+    store.toggleShuffle()
+    store.playTrack(files.map(f => ({ ...f, id: f.src })) as any, 0)
+    store.nextTrack()
+    const second = store.activeTrackId
+    store.nextTrack()
+    store.prevTrack()
+    expect(store.activeTrackId).toBe(second)
+    store.prevTrack()
+    expect(store.activeTrackId).toBe(0)
+  })
+})

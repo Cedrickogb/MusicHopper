@@ -1,5 +1,5 @@
 import type { Component } from 'vue'
-import { createRouter, createWebHistory } from 'vue-router'
+import { createRouter, createWebHashHistory } from 'vue-router'
 import HomeView from '../views/HomeView.vue'
 import Songs from '@/views/songs.vue'
 import Artists from '@/views/artists.vue'
@@ -8,7 +8,8 @@ import Playlists from '@/views/playlists.vue'
 import Settings from '@/views/settings.vue'
 
 const router = createRouter({
-  history: createWebHistory(import.meta.env.BASE_URL),
+  // Hash history : fonctionne avec file:// dans l'app packagée (rechargement inclus)
+  history: createWebHashHistory(),
   routes: [
     {
       path: '/',

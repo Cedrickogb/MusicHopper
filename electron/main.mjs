@@ -15,6 +15,46 @@ let mainWindow;
 const playlistsPath = path.join(app.getPath('userData'), 'playlists.json');
 const metadataCachePath = path.join(app.getPath('userData'), 'metadata-cache.json');
 
+// ─── Scan récursif du dossier musique ─────────────────────────────────────────
+const AUDIO_EXTENSIONS = ['.mp3', '.wav', '.ogg', '.flac', '.m4a', '.aac'];
+
+/**
+ * Liste les fichiers audio d'un dossier et de ses sous-dossiers.
+ * Les fichiers du dossier racine viennent en premier, dans l'ordre de readdir,
+ * pour que les index des anciennes playlists restent valides lors de la migration.
+ * Les liens symboliques vers des dossiers sont ignorés (évite les boucles).
+ */
+function scanAudioFiles(rootFolder) {
+  const results = [];
+  const pending = [rootFolder];
+
+  while (pending.length > 0) {
+    const folder = pending.shift();
+    let entries;
+    try {
+      entries = fs.readdirSync(folder, { withFileTypes: true });
+    } catch (err) {
+      if (folder === rootFolder) throw err;
+      console.warn(`Dossier ignoré (${err.code}) :`, folder);
+      continue;
+    }
+
+    for (const entry of entries) {
+      const fullPath = path.join(folder, entry.name);
+      if (entry.isDirectory()) {
+        pending.push(fullPath);
+      } else if (entry.isFile() && AUDIO_EXTENSIONS.includes(path.extname(entry.name).toLowerCase())) {
+        results.push({
+          title: path.basename(entry.name, path.extname(entry.name)),
+          src: `file://${fullPath}`
+        });
+      }
+    }
+  }
+
+  return results;
+}
+
 // ─── Cache Métadonnées (en mémoire) ───────────────────────────────────────────
 let metadataCache = {};
 
@@ -222,15 +262,9 @@ app.whenReady().then(() => {
       if (result.canceled) return null;
 
       const folderPath = result.filePaths[0];
-      const audioExtensions = ['.mp3', '.wav', '.ogg', '.flac', '.m4a', '.aac'];
 
       // Retourner uniquement les infos légères (pas de lecture de fichier)
-      const files = fs.readdirSync(folderPath)
-        .filter(file => audioExtensions.includes(path.extname(file).toLowerCase()))
-        .map(file => ({
-          title: path.basename(file, path.extname(file)),
-          src: `file://${path.join(folderPath, file)}`
-        }));
+      const files = scanAudioFiles(folderPath);
 
       store.set("musicFolder", folderPath);
       return files;
@@ -247,19 +281,9 @@ app.whenReady().then(() => {
       const folder = store.get("musicFolder");
       if (!folder) return { valid: false, reason: "missing" };
 
-      const audioExtensions = ['.mp3', '.wav', '.ogg', '.flac', '.m4a', '.aac'];
-      const files = fs.readdirSync(folder);
-      const hasMusic = files.some(file => audioExtensions.includes(path.extname(file).toLowerCase()));
-
-      if (!hasMusic) return { valid: false, reason: "no-music" };
-
       // Retourner uniquement les infos légères (titre + src) — PAS le contenu des fichiers
-      const musics = files
-        .filter(file => audioExtensions.includes(path.extname(file).toLowerCase()))
-        .map(file => ({
-          title: path.basename(file, path.extname(file)),
-          src: `file://${path.join(folder, file)}`
-        }));
+      const musics = scanAudioFiles(folder);
+      if (musics.length === 0) return { valid: false, reason: "no-music" };
 
       return { valid: true, path: folder, musics };
     } catch (error) {

@@ -5,6 +5,8 @@ import { LyricsService } from '../api/lyricsService';
 var tracks = [];
 let electron = window.electron;
 
+type TrackNumber = { no?: number | null; of?: number | null } | string;
+
 interface Track {
   artist: string;
   album: string;
@@ -12,7 +14,8 @@ interface Track {
   title: string;
   src: string;
   year: number;
-  track: string;
+  /** Numéro de piste : objet { no, of } issu des tags, ou chaîne pour les imports */
+  track: TrackNumber;
   id?: string;
   duration?: number;
   dateAdded?: Date;
@@ -226,7 +229,7 @@ export const useMusicStore = defineStore("music", {
     async setTracks(newTracks: Track[]) {
       this.tracks = newTracks.map((track, index) => ({
         ...track,
-        id: track.id || `track_${index}_${Date.now()}`,
+        id: track.id || track.src || `track_${index}_${Date.now()}`,
         dateAdded: track.dateAdded || new Date()
       }));
     },
@@ -246,8 +249,10 @@ export const useMusicStore = defineStore("music", {
       if (!rawFiles || rawFiles.length === 0) return;
 
       // ── Phase 1 : affichage immédiat ──────────────────────────────────────────
-      const baseTracks: Track[] = rawFiles.map((f, index) => ({
-        id: `track_${index}_${Date.now()}`,
+      // L'id d'une piste est son chemin (src) : il reste identique d'un lancement
+      // à l'autre, ce qui permet aux playlists de retrouver leurs pistes.
+      const baseTracks: Track[] = rawFiles.map((f) => ({
+        id: f.src,
         title: f.title,
         artist: '',
         album: '',
@@ -355,7 +360,36 @@ export const useMusicStore = defineStore("music", {
       }
 
       this.loadingProgress = { current: rawFiles.length, total: rawFiles.length, isLoading: false };
+      // Les playlists ont été reconstruites avant la fin du chargement : on leur
+      // applique les métadonnées complètes (artiste, pochette, durée).
+      this.refreshPlaylistTracks();
       console.log('✅ Chargement progressif terminé');
+    },
+
+    /** Remplace les copies de pistes des playlists par leur version à jour dans this.tracks. */
+    refreshPlaylistTracks() {
+      const byId = new Map(this.tracks.map(t => [t.id, t]));
+      for (const playlist of this.playlists) {
+        playlist.tracks = playlist.tracks.map(t => {
+          const fresh = t.id ? byId.get(t.id) : undefined;
+          return fresh ? { ...fresh, dateAdded: t.dateAdded } : t;
+        });
+        this.updatePlaylistMetadata(playlist.id);
+      }
+    },
+
+    /**
+     * Retrouve une piste à partir de la référence sauvegardée dans playlists.json.
+     * Les anciennes versions utilisaient des ids `track_<index>_<timestamp>` qui
+     * changeaient à chaque lancement : on les retrouve grâce à l'index, qui
+     * correspond à l'ordre des fichiers du dossier.
+     */
+    resolveSavedTrack(trackRef: any): Track | undefined {
+      const direct = this.findTrack(trackRef?.id);
+      if (direct) return direct;
+      const legacy = /^track_(\d+)_\d+$/.exec(trackRef?.id ?? '');
+      if (legacy) return this.tracks[Number(legacy[1])];
+      return undefined;
     },
 
     setActiveTracks(newTracks: Track[]) {
@@ -460,7 +494,7 @@ export const useMusicStore = defineStore("music", {
         let nextIndex;
         
         if (this.playbackOptions.shuffle) {
-          nextIndex = Math.floor(Math.random() * this.activeTracks.length);
+          nextIndex = randomIndexExcept(this.activeTracks.length, this.activeTrackId);
         } else {
           // On passe à la suivante dans la liste active
           nextIndex = (lastValidIndex + 1) % this.activeTracks.length;
@@ -517,6 +551,20 @@ export const useMusicStore = defineStore("music", {
     //   this.setActiveTrackId(prevIndex);
     // },
     prevTrack() {
+      if (this.activeTracks.length === 0) return;
+
+      // En aléatoire, « précédent » revient à la piste réellement jouée avant,
+      // grâce à l'historique (le dernier élément est la piste en cours).
+      if (this.playbackOptions.shuffle && this.playHistory.length >= 2) {
+        this.playHistory.pop();
+        const previous = this.playHistory[this.playHistory.length - 1];
+        const index = this.activeTracks.findIndex(t => t.id === previous.id);
+        if (index !== -1) {
+          this.setActiveTrackId(index);
+          return;
+        }
+      }
+
       // On vérifie si l'ID est null (si la musique venait de la queue)
       // Si c'est null, on utilise 0 comme point de départ
       const currentId = this.activeTrackId ?? 0;
@@ -881,7 +929,7 @@ export const useMusicStore = defineStore("music", {
             // Reconstruire les musiques complètes à partir des IDs
             existingPlaylist.tracks = savedPlaylist.tracks
               .map((trackRef: any) => {
-                const fullTrack = this.findTrack(trackRef.id);
+                const fullTrack = this.resolveSavedTrack(trackRef);
                 return fullTrack ? { ...fullTrack, dateAdded: new Date(trackRef.dateAdded) } : null;
               })
               .filter((track: any) => track !== null);
@@ -900,7 +948,7 @@ export const useMusicStore = defineStore("music", {
               dateModified: new Date(savedPlaylist.dateModified),
               tracks: savedPlaylist.tracks
                 .map((trackRef: any) => {
-                  const fullTrack = this.findTrack(trackRef.id);
+                  const fullTrack = this.resolveSavedTrack(trackRef);
                   return fullTrack ? { ...fullTrack, dateAdded: new Date(trackRef.dateAdded) } : null;
                 })
                 .filter((track: any) => track !== null)
@@ -911,6 +959,15 @@ export const useMusicStore = defineStore("music", {
             this.updatePlaylistMetadata(newPlaylist.id);
           }
         });
+
+        // Réécrire le fichier si d'anciens ids ont été convertis
+        const hadLegacyIds = savedPlaylists.some((p: any) =>
+          p.tracks?.some((t: any) => /^track_\d+_\d+$/.test(t?.id ?? ''))
+        );
+        if (hadLegacyIds) {
+          console.log('🔄 Migration des playlists vers des ids stables');
+          await this.savePlaylistsToStorage();
+        }
       } catch (error) {
         console.error('Erreur (Pinia) lors du chargement des playlists:', error);
       }
@@ -981,6 +1038,13 @@ export const useMusicStore = defineStore("music", {
 });
 
 // ... (vos fonctions 'formatTime' et 'loadMetadata' restent inchangées)
+/** Index aléatoire dans [0, length[, différent de `current` quand c'est possible. */
+function randomIndexExcept(length: number, current: number | null): number {
+  if (length <= 1 || current === null) return Math.floor(Math.random() * length);
+  const index = Math.floor(Math.random() * (length - 1));
+  return index >= current ? index + 1 : index;
+}
+
 // Fonction utilitaire pour formater le temps
 function formatTime(seconds: number): string {
   if (isNaN(seconds)) return "0:00";
@@ -997,7 +1061,7 @@ export async function loadMetadata(track: Track) {
       artist: "Inconnu",
       album: "Inconnu",
       cover: "",
-      track: {},
+      track: {} as TrackNumber,
       year: 0,
       src: track.src,
       id: track.id || `track_${Date.now()}`,

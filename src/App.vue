@@ -48,11 +48,11 @@
       ></div>
     </div>
 
-    <!-- Changement dans le dossier de musique (surveillance ou réanalyse) -->
+    <!-- Message bref : bibliothèque modifiée, morceau ajouté à la file… -->
     <Transition name="toast">
-      <div v-if="libraryToast" :key="musicStore.libraryNotice?.at" class="library-toast" role="status">
+      <div v-if="toastMessage" :key="musicStore.toast?.at" class="library-toast" role="status">
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="size-4 flex-none" :style="{ color: musicStore.mainColor }"><path fill-rule="evenodd" d="M16.704 4.153a.75.75 0 0 1 .143 1.052l-8 10.5a.75.75 0 0 1-1.127.075l-4.5-4.5a.75.75 0 0 1 1.06-1.06l3.894 3.893 7.48-9.817a.75.75 0 0 1 1.05-.143Z" clip-rule="evenodd" /></svg>
-        <span>{{ libraryToast }}</span>
+        <span class="truncate">{{ toastMessage }}</span>
       </div>
     </Transition>
 
@@ -135,18 +135,23 @@ const closeWindow = async () => {
   }
 };
 
-// Message bref quand le dossier de musique change
-const libraryToast = ref('');
+// Message bref en bas de la fenêtre (bibliothèque modifiée, morceau ajouté à la file…)
+const toastMessage = ref('');
 let toastTimer = null;
+watch(() => musicStore.toast, (toast) => {
+  if (!toast) return;
+  toastMessage.value = toast.message;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toastMessage.value = ''; }, 3000);
+});
+
 const songs = (n) => `${n} morceau${n > 1 ? 'x' : ''}`;
 watch(() => musicStore.libraryNotice, (notice) => {
   if (!notice) return;
   const parts = [];
   if (notice.added) parts.push(`${songs(notice.added)} ajouté${notice.added > 1 ? 's' : ''}`);
   if (notice.removed) parts.push(`${songs(notice.removed)} retiré${notice.removed > 1 ? 's' : ''}`);
-  libraryToast.value = parts.length ? parts.join(' · ') : 'Bibliothèque à jour';
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { libraryToast.value = ''; }, 3500);
+  musicStore.notify(parts.length ? parts.join(' · ') : 'Bibliothèque à jour');
 });
 
 // Fichiers ajoutés ou retirés du dossier pendant que l'app est ouverte
@@ -233,6 +238,7 @@ onMounted(async() => {
 
 .library-toast {
   position: fixed;
+  max-width: min(36rem, calc(100vw - 2rem));
   left: 50%;
   bottom: 1.25rem;
   z-index: 1200;

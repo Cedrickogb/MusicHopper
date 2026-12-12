@@ -306,3 +306,64 @@ describe('système', () => {
     expect(store.systemSettings.openAtLogin).toBe(false)
   })
 })
+
+describe("file d'attente", () => {
+  const five = ['A', 'B', 'C', 'D', 'E'].map(t => ({ title: t, src: `file:///music/${t}.mp3` }))
+
+  beforeEach(() => {
+    localStorage.clear()
+    setActivePinia(createPinia())
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    ;(globalThis as any).fetch = vi.fn().mockRejectedValue(new Error('hors ligne'))
+  })
+
+  it('« Lire ensuite » passe avant « À la fin de la file », puis la liste reprend où elle était', async () => {
+    mockElectron()
+    const store = useMusicStore()
+    await store.loadTracksProgressively(five)
+    store.playTrack(store.tracks, 1) // B
+    store.playLater(store.tracks[4]) // E à la fin
+    store.playNext(store.tracks[3])  // D ensuite
+    expect(store.playQueue.map(t => t.title)).toEqual(['D', 'E'])
+    expect(store.toast?.message).toContain('D')
+
+    const order = []
+    for (let i = 0; i < 3; i++) { store.nextTrack(); order.push(store.activeTrack.title) }
+    // D, E, puis la liste reprend après B (et non depuis le début)
+    expect(order).toEqual(['D', 'E', 'C'])
+  })
+
+  it('pendant la file, « précédent » revient au morceau de la liste', async () => {
+    mockElectron()
+    const store = useMusicStore()
+    await store.loadTracksProgressively(five)
+    store.playTrack(store.tracks, 2) // C
+    store.playNext(store.tracks[0])
+    store.nextTrack()
+    expect(store.activeTrack.title).toBe('A')
+    store.prevTrack()
+    expect(store.activeTrack.title).toBe('C')
+  })
+
+  it('lance directement le morceau si rien ne joue', async () => {
+    mockElectron()
+    const store = useMusicStore()
+    await store.loadTracksProgressively(five)
+    store.playNext(store.tracks[3])
+    expect(store.activeTrack.title).toBe('D')
+    expect(store.playQueue).toHaveLength(0)
+  })
+
+  it('réordonne et retire par position (doublons possibles)', async () => {
+    mockElectron()
+    const store = useMusicStore()
+    await store.loadTracksProgressively(five)
+    store.playTrack(store.tracks, 0)
+    store.playLater(store.tracks[1]); store.playLater(store.tracks[2]); store.playLater(store.tracks[1])
+    store.moveInQueue(1, 0)
+    expect(store.playQueue.map(t => t.title)).toEqual(['C', 'B', 'B'])
+    store.removeFromQueueAt(2)
+    expect(store.playQueue.map(t => t.title)).toEqual(['C', 'B'])
+  })
+})

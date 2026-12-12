@@ -32,11 +32,15 @@
         <span class="w-8 text-center">#</span>
         <span class="flex-1 pl-2">Titre</span>
         <span class="w-24 text-right pr-2">Durée</span>
+        <span class="w-8"></span>
       </div>
-      <button
+      <div
         v-for="(track, index) in album.songs" :key="track.id || track.src"
+        role="button" tabindex="0"
         @click="playAt(index)"
-        :class="['track-row', { 'is-odd': index % 2 === 1, 'is-active': musicStore.isActiveTrack(track) }]"
+        @keydown.enter.self="playAt(index)"
+        @keydown.space.self.prevent="playAt(index)"
+        :class="['track-row group', { 'is-odd': index % 2 === 1, 'is-active': musicStore.isActiveTrack(track) }]"
       >
         <span class="w-8 flex-none text-center text-xs tabular-nums text-white/45">
           <template v-if="!musicStore.isActiveTrack(track)">{{ trackNumber(track, index) }}</template>
@@ -50,13 +54,32 @@
         <span class="w-24 flex-none pr-2 text-right text-xs tabular-nums text-white/50">
           {{ musicStore.isActiveTrack(track) ? `${musicStore.getFormattedState.currentTime} / ${musicStore.getFormattedState.totalTime}` : formatDuration(track.duration) }}
         </span>
-      </button>
+        <!-- Menu du morceau : file d'attente -->
+        <span class="relative flex w-8 flex-none justify-end" @click.stop>
+          <button
+            type="button"
+            class="menu-btn"
+            :class="{ 'is-open': openMenu === (track.id || track.src) }"
+            @click="toggleMenu(track, $event)"
+            aria-label="Plus d'options"
+            :aria-expanded="openMenu === (track.id || track.src)"
+          >
+            <svg viewBox="0 0 16 16" fill="currentColor" class="size-4" aria-hidden="true"><circle cx="2" cy="8" r="1.6"/><circle cx="8" cy="8" r="1.6"/><circle cx="14" cy="8" r="1.6"/></svg>
+          </button>
+          <Teleport to="body">
+            <span v-if="openMenu === (track.id || track.src)" class="track-menu" role="menu" :style="menuStyle" @click.stop>
+              <QueueMenuItems :track="track" @done="openMenu = null" />
+            </span>
+          </Teleport>
+        </span>
+      </div>
     </div>
   </div>
 </template>
 
 <script setup>
-import { computed } from 'vue';
+import { computed, ref, onMounted, onUnmounted } from 'vue';
+import QueueMenuItems from './QueueMenuItems.vue';
 import { useMusicStore } from '@/assets/script';
 import { formatDuration, formatLongDuration, totalDuration, plural } from '@/utils/library';
 
@@ -67,6 +90,41 @@ const props = defineProps({
 defineEmits(['back']);
 
 const musicStore = useMusicStore();
+
+// Menu « ⋯ » ouvert (un seul à la fois), fermé par un clic ailleurs ou Échap
+const openMenu = ref(null);
+const menuStyle = ref({});
+const MENU_HEIGHT = 90;
+const toggleMenu = (track, event) => {
+  const key = track.id || track.src;
+  if (openMenu.value === key) {
+    openMenu.value = null;
+    return;
+  }
+  // Affiché par-dessus la page : vers le bas, ou vers le haut s'il manque de place
+  const rect = event?.currentTarget?.getBoundingClientRect();
+  if (rect) {
+    const right = `${Math.max(8, window.innerWidth - rect.right)}px`;
+    menuStyle.value = rect.bottom + MENU_HEIGHT > window.innerHeight
+      ? { right, bottom: `${window.innerHeight - rect.top + 4}px` }
+      : { right, top: `${rect.bottom + 4}px` };
+  }
+  openMenu.value = key;
+};
+const closeMenu = () => { openMenu.value = null; };
+const closeOnEscape = (event) => { if (event.key === 'Escape') closeMenu(); };
+onMounted(() => {
+  document.addEventListener('click', closeMenu);
+  document.addEventListener('keydown', closeOnEscape);
+  document.addEventListener('scroll', closeMenu, true);
+  window.addEventListener('resize', closeMenu);
+});
+onUnmounted(() => {
+  document.removeEventListener('click', closeMenu);
+  document.removeEventListener('keydown', closeOnEscape);
+  document.removeEventListener('scroll', closeMenu, true);
+  window.removeEventListener('resize', closeMenu);
+});
 
 const meta = computed(() => {
   const parts = [];
@@ -137,4 +195,39 @@ const playAll = (shuffle) => {
 .track-row:hover { background: rgba(255, 255, 255, 0.09); }
 .track-row.is-active { background: color-mix(in srgb, var(--accent) 18%, transparent); }
 .track-row.is-active .track-title, .track-row .playing { color: var(--accent); }
+
+.menu-btn {
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 6px;
+  color: rgba(255, 255, 255, 0.7);
+  opacity: 0;
+  transition: opacity 0.15s ease, background-color 0.15s ease;
+}
+.track-row:hover .menu-btn,
+.track-row:focus-within .menu-btn,
+.menu-btn.is-open { opacity: 1; }
+.menu-btn:hover,
+.menu-btn.is-open { background: rgba(255, 255, 255, 0.12); color: #fff; }
+.menu-btn:focus-visible { opacity: 1; outline: 2px solid #fff; outline-offset: 1px; }
+
+.track-menu {
+  position: fixed;
+  z-index: 1150;
+  color: #fff;
+  display: flex;
+  min-width: 12rem;
+  flex-direction: column;
+  padding: 0.25rem 0;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 10px;
+  background: rgba(15, 15, 18, 0.95);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  font-size: 13px;
+}
+.track-row:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
 </style>
+

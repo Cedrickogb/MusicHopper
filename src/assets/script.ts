@@ -256,6 +256,10 @@ export const useMusicStore = defineStore("music", {
     
     // Queue de lecture suivante
     playQueue: [] as Track[],
+    // Position dans la liste en cours pendant la lecture de la file d'attente, pour y revenir ensuite
+    resumeIndex: null as number | null,
+    // Message bref affiché en bas de la fenêtre
+    toast: null as null | { message: string; at: number },
 
     // Couleur principale de l'app (mémorisée entre deux lancements)
     mainColor: readSetting(ACCENT_KEY, '#0891B2'),
@@ -371,7 +375,8 @@ export const useMusicStore = defineStore("music", {
     getUpcomingTracks: (state) => {
       // Si l'ID est null (car la musique vient de la playQueue)
       // ou si la lecture aléatoire est activée, on ne peut pas prédire.
-      if (state.activeTrackId === null || state.playbackOptions.shuffle) {
+      const index = state.activeTrackId ?? state.resumeIndex;
+      if (index === null || state.playbackOptions.shuffle) {
         return [];
       }
       
@@ -381,7 +386,7 @@ export const useMusicStore = defineStore("music", {
       }
 
       // On retourne les 10 prochaines chansons (ou moins s'il n'y en a pas 10)
-      return state.activeTracks.slice(state.activeTrackId + 1, state.activeTrackId + 11);
+      return state.activeTracks.slice(index + 1, index + 11);
     },
     hasLyrics: (state) => !!state.currentLyrics,
     lyricsText: (state) => state.currentLyrics?.lyrics || '',
@@ -688,6 +693,7 @@ export const useMusicStore = defineStore("music", {
     setActiveTrackId(id: number) {
       if (id >= 0 && id < this.activeTracks.length) {
         this.activeTrackId = id;
+        this.resumeIndex = null;
         this.activeTrack = { ...this.activeTracks[id] };
         this.trigger = !this.trigger;
         
@@ -832,6 +838,8 @@ export const useMusicStore = defineStore("music", {
         const nextTrackInQueue = this.playQueue.shift(); 
         
         if (nextTrackInQueue) {
+          // Mémoriser où on en était dans la liste, pour la reprendre après la file
+          if (this.activeTrackId !== null) this.resumeIndex = this.activeTrackId;
           // On définit cette musique comme la musique active
           this.activeTrack = { ...nextTrackInQueue };
           
@@ -850,8 +858,8 @@ export const useMusicStore = defineStore("music", {
       // ÉTAPE 2 : S'il n'y a rien dans la file d'attente, on continue normalement
       } else {
         
-        // On récupère le dernier index valide (s'il était null, on repart de 0)
-        let lastValidIndex = this.activeTrackId !== null ? this.activeTrackId : 0;
+        // Dernière position dans la liste (celle d'avant la file d'attente le cas échéant)
+        let lastValidIndex = this.activeTrackId ?? this.resumeIndex ?? -1;
         
         if (this.activeTracks.length === 0) return; // Sécurité
 
@@ -931,7 +939,7 @@ export const useMusicStore = defineStore("music", {
 
       // On vérifie si l'ID est null (si la musique venait de la queue)
       // Si c'est null, on utilise 0 comme point de départ
-      const currentId = this.activeTrackId ?? 0;
+      const currentId = this.activeTrackId ?? (this.resumeIndex !== null ? this.resumeIndex + 1 : 0);
 
       // Le reste de ton calcul fonctionne parfaitement
       const prevIndex = (currentId - 1 + this.activeTracks.length) % this.activeTracks.length;
@@ -964,11 +972,48 @@ export const useMusicStore = defineStore("music", {
     },
 
     addToQueue(track: Track) {
-      this.playQueue.push(track);
+      this.playLater(track);
+    },
+
+    /** « Lire ensuite » : le morceau passe juste après celui en cours. */
+    playNext(track: Track) {
+      if (!this.activeTrack?.src) return this.playSingle(track);
+      this.playQueue.unshift({ ...track });
+      this.notify(`« ${track.title} » sera lu ensuite`);
+    },
+
+    /** « À la fin de la file » : le morceau passe après ceux déjà ajoutés à la file. */
+    playLater(track: Track) {
+      if (!this.activeTrack?.src) return this.playSingle(track);
+      this.playQueue.push({ ...track });
+      this.notify(`« ${track.title} » ajouté à la fin de la file`);
+    },
+
+    /** Rien n'est en cours : lancer directement le morceau. */
+    playSingle(track: Track) {
+      const index = this.tracks.findIndex(t => t.id === track.id);
+      if (index !== -1) this.playTrack(this.tracks, index);
+      else this.playTrack([track], 0);
+    },
+
+    /** Déplace un morceau de la file d'attente (glisser-déposer ou boutons). */
+    moveInQueue(from: number, to: number) {
+      if (from === to || from < 0 || from >= this.playQueue.length) return;
+      const [track] = this.playQueue.splice(from, 1);
+      this.playQueue.splice(Math.max(0, Math.min(to, this.playQueue.length)), 0, track);
+    },
+
+    notify(message: string) {
+      this.toast = { message, at: Date.now() };
+    },
+
+    removeFromQueueAt(index: number) {
+      if (index >= 0 && index < this.playQueue.length) this.playQueue.splice(index, 1);
     },
 
     removeFromQueue(trackId: string) {
-      this.playQueue = this.playQueue.filter(track => track.id !== trackId);
+      const index = this.playQueue.findIndex(track => track.id === trackId);
+      if (index !== -1) this.playQueue.splice(index, 1);
     },
 
     clearQueue() {

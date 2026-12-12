@@ -226,8 +226,9 @@
                 <div class="w-8">
                   <div class="relative">
                     <button 
-                      @click.stop="toggleTrackMenu(track.id)"
-                      class="opacity-0 group-hover:opacity-100 p-1 hover:bg-white/10 rounded transition-all"
+                      @click.stop="toggleTrackMenu(track.id, $event)"
+                      :class="['p-1 hover:bg-white/10 rounded transition-all focus-visible:opacity-100', activeTrackMenu === track.id ? 'opacity-100 bg-white/10' : 'opacity-0 group-hover:opacity-100']"
+                      aria-label="Plus d'options"
                     >
                       <svg viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" class="w-4 h-4">
                         <path d="M4 8C4 9.10457 3.10457 10 2 10C0.895431 10 0 9.10457 0 8C0 6.89543 0.895431 6 2 6C3.10457 6 4 6.89543 4 8Z" fill="currentColor"/>
@@ -237,20 +238,15 @@
                     </button>
     
                     <!-- Menu de la musique -->
+                    <!-- Menu affiché par-dessus la page (sinon coupé par la zone qui défile) -->
+                    <Teleport to="body">
                     <div 
                       v-if="activeTrackMenu === track.id" 
-                      class="absolute top-6 right-0 bg-black/90 backdrop-blur-sm border border-white/20 text-xs rounded-lg py-1 min-w-48 z-10"
+                      class="fixed bg-black/90 backdrop-blur-sm border border-white/20 text-sm text-white rounded-lg py-1 min-w-48 z-[1150] shadow-2xl"
+                      :style="menuStyle"
                       @click.stop
                     >
-                      <button 
-                        @click="addToQueue(track)"
-                        class="w-full text-left px-3 py-1 hover:bg-white/10 transition-colors flex items-center space-x-2"
-                      >
-                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-4 h-4">
-                          <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
-                        </svg>
-                        <span>Ajouter à la file</span>
-                      </button>
+                      <QueueMenuItems :track="track" @done="activeTrackMenu = null" />
     
                       <button 
                         @click="toggleFavorite(track)"
@@ -277,6 +273,7 @@
                         <span>Supprimer de cette playlist</span>
                       </button>
                     </div>
+                    </Teleport>
                   </div>
                 </div>
               </div>
@@ -414,6 +411,7 @@
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useMusicStore } from '@/assets/script';
+import QueueMenuItems from '@/components/library/QueueMenuItems.vue';
 
 const route = useRoute();
 const router = useRouter();
@@ -515,14 +513,24 @@ const removeFromPlaylist = (track) => {
   activeTrackMenu.value = null;
 };
 
-const toggleTrackMenu = (trackId) => {
-  activeTrackMenu.value = activeTrackMenu.value === trackId ? null : trackId;
+// Position du menu, calculée depuis le bouton « ⋯ » : vers le bas, ou vers le haut s'il manque de place
+const menuStyle = ref({});
+const MENU_HEIGHT = 170;
+const toggleTrackMenu = (trackId, event) => {
+  if (activeTrackMenu.value === trackId) {
+    activeTrackMenu.value = null;
+    return;
+  }
+  const rect = event?.currentTarget?.getBoundingClientRect();
+  if (rect) {
+    const right = `${Math.max(8, window.innerWidth - rect.right)}px`;
+    menuStyle.value = rect.bottom + MENU_HEIGHT > window.innerHeight
+      ? { right, bottom: `${Math.max(8, window.innerHeight - rect.top + 4)}px` }
+      : { right, top: `${rect.bottom + 4}px` };
+  }
+  activeTrackMenu.value = trackId;
 };
-
-const addToQueue = (track) => {
-  musicStore.addToQueue(track);
-  activeTrackMenu.value = null;
-};
+const closeTrackMenu = () => { activeTrackMenu.value = null; };
 
 const toggleFavorite = (track) => {
   musicStore.toggleFavorite(track.id);
@@ -598,11 +606,15 @@ const handleClickOutside = (event) => {
 
 onMounted(() => {
   document.addEventListener('click', handleClickOutside);
+  document.addEventListener('scroll', closeTrackMenu, true);
+  window.addEventListener('resize', closeTrackMenu);
   mainColor.value = musicStore.mainColor
 });
 
 onUnmounted(() => {
   document.removeEventListener('click', handleClickOutside);
+  document.removeEventListener('scroll', closeTrackMenu, true);
+  window.removeEventListener('resize', closeTrackMenu);
 });
 
 // Surveiller les changements de route

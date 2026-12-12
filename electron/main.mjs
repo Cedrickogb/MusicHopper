@@ -1,8 +1,9 @@
-import { app, BrowserWindow, dialog, ipcMain, protocol } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, net, protocol } from "electron";
 import path from "path";
 import fs from "fs";
+import { Readable } from "stream";
 import Store from "electron-store";
-import { fileURLToPath } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -10,6 +11,104 @@ const __dirname = path.dirname(__filename);
 const store = new Store();
 
 let mainWindow;
+
+// ─── Accès sécurisé aux fichiers audio ─────────────────────────────────────────
+// Le renderer n'accède plus directement à file:// : il passe par media://,
+// qui ne sert que les fichiers audio situés dans le dossier musique choisi.
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'media',
+    privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true }
+  },
+  {
+    scheme: 'app',
+    privileges: { standard: true, secure: true, supportFetchAPI: true }
+  }
+]);
+
+/** Sert les fichiers du build Vite (dossier dist) pour le protocole app://. */
+function serveAppFile(request) {
+  const distDir = path.join(__dirname, '..', 'dist');
+  let relativePath = decodeURIComponent(new URL(request.url).pathname).replace(/^\/+/, '');
+  // Les fichiers de public/ sont copiés à la racine de dist par Vite
+  relativePath = relativePath.replace(/^public\//, '');
+  const filePath = path.join(distDir, relativePath || 'index.html');
+
+  const relative = path.relative(distDir, filePath);
+  if (relative.startsWith('..') || path.isAbsolute(relative)) {
+    return new Response('Forbidden', { status: 403 });
+  }
+  return net.fetch(pathToFileURL(filePath).toString());
+}
+
+const AUDIO_MIME_TYPES = {
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.flac': 'audio/flac',
+  '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac'
+};
+
+/** Vrai si filePath est un fichier audio situé dans le dossier musique enregistré. */
+function isAllowedMediaPath(filePath) {
+  const folder = store.get("musicFolder");
+  if (!folder || typeof filePath !== 'string') return false;
+  if (!AUDIO_MIME_TYPES[path.extname(filePath).toLowerCase()]) return false;
+  try {
+    // realpath : neutralise les « .. » et les liens symboliques
+    const realFolder = fs.realpathSync(folder);
+    const realFile = fs.realpathSync(filePath);
+    const relative = path.relative(realFolder, realFile);
+    return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
+  } catch {
+    return false;
+  }
+}
+
+/** Sert un fichier audio en gérant les requêtes Range (nécessaires pour avancer dans la piste). */
+async function serveMediaFile(request) {
+  const url = new URL(request.url);
+  const filePath = decodeURIComponent(url.pathname.slice(1));
+
+  if (!isAllowedMediaPath(filePath)) {
+    console.warn('Accès refusé (media://) :', filePath);
+    return new Response('Forbidden', { status: 403 });
+  }
+
+  const { size } = await fs.promises.stat(filePath);
+  const headers = {
+    'Content-Type': AUDIO_MIME_TYPES[path.extname(filePath).toLowerCase()],
+    'Accept-Ranges': 'bytes',
+    'Access-Control-Allow-Origin': '*'
+  };
+
+  const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get('range') || '');
+  if (range && (range[1] || range[2])) {
+    let start, end;
+    if (range[1]) {
+      start = Number(range[1]);
+      end = range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+    } else {
+      // « bytes=-N » : les N derniers octets
+      start = Math.max(size - Number(range[2]), 0);
+      end = size - 1;
+    }
+    if (start >= size || start > end) {
+      return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } });
+    }
+    const stream = fs.createReadStream(filePath, { start, end });
+    return new Response(Readable.toWeb(stream), {
+      status: 206,
+      headers: { ...headers, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': String(end - start + 1) }
+    });
+  }
+
+  return new Response(Readable.toWeb(fs.createReadStream(filePath)), {
+    status: 200,
+    headers: { ...headers, 'Content-Length': String(size) }
+  });
+}
 
 // Chemins des fichiers de persistance
 const playlistsPath = path.join(app.getPath('userData'), 'playlists.json');
@@ -153,10 +252,17 @@ function createWindow() {
       preload: path.resolve(__dirname, "preload.cjs"),
       nodeIntegration: false,
       contextIsolation: true,
-      sandbox: false,
-      webSecurity: false
+      sandbox: true,
+      webSecurity: true
     },
     show: false
+  });
+
+  // Empêcher l'ouverture de fenêtres et la navigation vers d'autres pages
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    const appUrl = isDev ? 'http://localhost:5173' : 'app://bundle/';
+    if (!url.startsWith(appUrl)) event.preventDefault();
   });
 
   mainWindow.once('ready-to-show', () => {
@@ -169,42 +275,9 @@ function createWindow() {
   if (isDev) {
     mainWindow.loadURL('http://localhost:5173');
   } else {
-    const indexPath = path.join(__dirname, '..', 'dist', 'index.html');
-    console.log("Tentative de chargement du fichier:", indexPath);
-
-    mainWindow.loadFile(indexPath).catch(err => {
-      console.error("Erreur lors du chargement de l'index.html:", err);
-
-      const fallbackPaths = [
-        path.join(__dirname, 'dist', 'index.html'),
-        path.join(process.resourcesPath, 'app', 'dist', 'index.html'),
-        path.join(app.getAppPath(), 'dist', 'index.html'),
-      ];
-
-      let loaded = false;
-      for (const fallbackPath of fallbackPaths) {
-        console.log("Tentative avec:", fallbackPath);
-        if (fs.existsSync(fallbackPath)) {
-          mainWindow.loadFile(fallbackPath);
-          loaded = true;
-          break;
-        }
-      }
-
-      if (!loaded) {
-        mainWindow.loadURL(`data:text/html,<html><body>
-          <h1>Erreur de chargement</h1>
-          <p><strong>Chemin principal:</strong> ${indexPath}</p>
-          <p><strong>__dirname:</strong> ${__dirname}</p>
-          <p><strong>app.getAppPath():</strong> ${app.getAppPath()}</p>
-          <p><strong>process.resourcesPath:</strong> ${process.resourcesPath}</p>
-          <h3>Chemins testés:</h3>
-          <ul>
-            ${fallbackPaths.map(p => `<li>${p} - ${fs.existsSync(p) ? '✅ Existe' : '❌ N\'existe pas'}</li>`).join('')}
-          </ul>
-        </body></html>`);
-      }
-    });
+    // L'interface est servie par app:// et non file:// : une page file:// pourrait
+    // lire n'importe quel fichier du disque avec fetch('file://…').
+    mainWindow.loadURL('app://bundle/index.html');
   }
 
   if (isDev || process.env.NODE_ENV === 'development') {
@@ -222,11 +295,14 @@ app.whenReady().then(() => {
   loadMetadataCacheFromDisk();
 
   // Enregistrement du protocole personnalisé
-  protocol.registerFileProtocol("local", (request, callback) => {
-    const url = request.url.replace("local://", "");
-    const filePath = path.normalize(decodeURIComponent(url));
-    callback({ path: filePath });
-  });
+  protocol.handle('app', serveAppFile);
+
+  protocol.handle('media', (request) =>
+    serveMediaFile(request).catch((err) => {
+      console.error('Erreur media:// :', err);
+      return new Response('Not found', { status: 404 });
+    })
+  );
 
   // ─── Persistance Playlists ───────────────────────────────────────────────────
 
@@ -296,8 +372,11 @@ app.whenReady().then(() => {
   // ─── Lecture d'un seul fichier (métadonnées à la demande) ───────────────────
 
   ipcMain.handle('read-file', async (event, filePath) => {
+    if (!isAllowedMediaPath(filePath)) {
+      throw new Error(`Accès refusé : ${filePath} n'est pas un fichier audio du dossier musique`);
+    }
     try {
-      return fs.readFileSync(filePath);
+      return await fs.promises.readFile(filePath);
     } catch (error) {
       console.error("Erreur lors de la lecture du fichier:", error);
       throw error;

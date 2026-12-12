@@ -73,14 +73,18 @@ describe('musicStore', () => {
     mockElectron()
     const store = useMusicStore()
     store.fetchLyricsForCurrentTrack = vi.fn() as any
+    // Tirage déterministe : 0 → 2 → 1
+    vi.spyOn(Math, 'random').mockReturnValue(0.9)
     store.toggleShuffle()
     store.playTrack(files.map(f => ({ ...f, id: f.src })) as any, 0)
     store.nextTrack()
     const second = store.activeTrackId
+    expect(second).toBe(2)
     store.nextTrack()
     store.prevTrack()
     expect(store.activeTrackId).toBe(second)
     store.prevTrack()
     expect(store.activeTrackId).toBe(0)
+    vi.restoreAllMocks()
   })
 })

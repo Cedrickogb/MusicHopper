@@ -280,6 +280,7 @@ import { Howl, Howler } from 'howler';
 import { parseBlob } from "music-metadata-browser";
 import ColorThief from "colorthief"
 import { useMusicStore } from '@/assets/script';
+import { toMediaUrl } from '@/utils/media';
 import lyricsViewer from './lyricsViewer.vue';
 import QueuePanel from './QueuePanel.vue';
 
@@ -354,7 +355,7 @@ const loadCoverAndColors = async (track) => {
 
     let cover = track.cover || "./public/Images/black.jpg";
 
-    const response = await fetch(track.src);
+    const response = await fetch(toMediaUrl(track.src));
     const metadata = await parseBlob(await response.blob(), { duration: false });
     if (requestId !== coverRequestId) return; // une autre piste a été lancée entre-temps
 
@@ -389,7 +390,7 @@ const initAudio = async (shouldPlay = false) => {
   loadCoverAndColors(track);
 
   sound.value = new Howl({
-    src: [track.src],
+    src: [toMediaUrl(track.src)],
     html5: true,
     volume: musicStore.playbackState.volume,
     onload() {

@@ -1,30 +1,28 @@
 <template>
-  <div id="app" class="big-gradient-bg relative flex flex-col w-full h-[100vh]">
-    <!-- Zone de titre personnalisée -->
-    <div class="titlebar">
-      <div class="titlebar-content">
-        <span class="app-title">MusicHopper</span>
+  <div id="app" class="big-gradient-bg relative flex flex-col w-full h-[100vh] overflow-hidden">
+    <!-- Barre du haut : déplace la fenêtre, contient la barre de lecture -->
+    <header class="topbar flex flex-none items-center w-full" :class="{ 'topbar--compact': musicStore.playerPosition === 'bottom' }">
+      <div class="flex flex-none items-center w-14 lg:w-52 h-full px-4 lg:px-5">
+        <span class="app-title hidden lg:inline">MusicHopper</span>
+        <span class="app-title lg:hidden">MH</span>
       </div>
-      
-      <!-- Boutons de contrôle personnalisés -->
+
+      <div class="flex flex-1 min-w-0 h-full items-center px-2">
+        <div id="player-slot-top" v-show="$route.name != 'settings'" class="w-full h-full"></div>
+      </div>
+
       <div class="window-controls">
-        <button @click="minimizeWindow" class="control-btn minimize-btn">
-          <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor">
-            <rect x="2" y="5" width="8" height="2"/>
-          </svg>
+        <button @click="minimizeWindow" class="control-btn minimize-btn" aria-label="Réduire">
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><rect x="2" y="5" width="8" height="2"/></svg>
         </button>
-        <button @click="toggleMaximize" class="control-btn maximize-btn">
-          <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor">
-            <rect x="2" y="2" width="8" height="8" fill="none" stroke="currentColor" stroke-width="1"/>
-          </svg>
+        <button @click="toggleMaximize" class="control-btn maximize-btn" aria-label="Agrandir">
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><rect x="2" y="2" width="8" height="8" fill="none" stroke="currentColor" stroke-width="1"/></svg>
         </button>
-        <button @click="closeWindow" class="control-btn close-btn">
-          <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor">
-            <path d="M2 2L10 10M10 2L2 10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-          </svg>
+        <button @click="closeWindow" class="control-btn close-btn" aria-label="Fermer">
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><path d="M2 2L10 10M10 2L2 10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
         </button>
       </div>
-    </div>
+    </header>
 
     <div class="gradient-bg absolute top-0 left-0 w-full h-full backdrop-blur-sm overflow-hidden -z-10">
       <div :class="`absolute flex top-0 left-0 w-full h-full bg-black/50 blur-lg`"></div>
@@ -56,24 +54,24 @@
         </span>
     </div>
 
-    <!-- Contenu principal avec marge pour la titlebar -->
-    <div class="main-content flex w-full h-[calc(100vh-135px)] p-1 gap-1">
-      <SideBar class="h-full flex-none overflow-y-scroll scrollBar m-[1px]"/>
+    <!-- Contenu principal -->
+    <div class="main-content flex flex-1 min-h-0 w-full pr-2 gap-2" :class="musicStore.playerPosition === 'bottom' && $route.name != 'settings' ? 'pb-0' : 'pb-2'">
+      <SideBar class="flex-none"/>
 
-      <RouterView  class="w-[50%] flex-auto bg-black/40 p-2 border border-white/40 rounded-lg backdrop-blur-md"/>
+      <RouterView class="content-panel flex-1 min-w-0 rounded-xl"/>
 
-      <div v-if="$router.currentRoute.value.name != 'settings' && lyricsOn" class=" w-[25%] bg-black/30 p-2 border border-white/40 rounded-lg backdrop-blur-md overflow-y-auto scrollBar">
-        <lyricsViewer :currentTrack="musicStore.activeTrack" :mini="true" />
-      </div>
-
-      <div v-if="$router.currentRoute.value.name != 'settings' && isQueueOpen" class=" w-[25%] bg-black/30 p-2 border border-white/40 rounded-lg backdrop-blur-md overflow-y-auto scrollBar">
-        <QueuePanel @close="isQueueOpen = false" :mini="true" />
-      </div>
-
+      <aside v-if="$route.name != 'settings' && musicStore.sidePanel" class="content-panel w-[28%] min-w-64 max-w-96 p-2 rounded-xl overflow-y-auto scrollBar">
+        <lyricsViewer v-if="musicStore.sidePanel === 'lyrics'" :currentTrack="musicStore.activeTrack" :mini="true" />
+        <QueuePanel v-else @close="musicStore.sidePanel = null" :mini="true" />
+      </aside>
     </div>
-    
-    <Player v-show="$router.currentRoute.value.name != 'settings'" @toggle-section="showLyrics" @toggle-queue="showQueueList"/>
 
+    <div id="player-slot-bottom" v-show="$route.name != 'settings'" class="flex-none w-full"></div>
+
+    <!-- Un seul lecteur, déplacé (sans être recréé) selon la position choisie dans les réglages -->
+    <Teleport defer :to="musicStore.playerPosition === 'bottom' ? '#player-slot-bottom' : '#player-slot-top'">
+      <Player :layout="musicStore.playerPosition"/>
+    </Teleport>
   </div>
 </template>
 
@@ -96,15 +94,6 @@ var tracks = ref([])
 var activeTrackId = ref(0)
 var restart = ref(false)
 
-var lyricsOn = ref(false)
-function showLyrics() {
-  lyricsOn.value = !lyricsOn.value
-}
-
-let isQueueOpen = ref(false);
-function showQueueList() {
-  isQueueOpen.value = !isQueueOpen.value
-}
 
 // Progression de chargement en pourcentage (pour la barre)
 const loadingWidth = computed(() => {
@@ -139,12 +128,14 @@ const closeWindow = async () => {
 };
 
 onMounted(async() => {
+  document.documentElement.style.setProperty('--scrollBar-color', musicStore.mainColor);
   isloading.value = true
   router.push('/')
 
   const result = await window.electron.validateFolder();
   if (result?.valid) {
     console.log("Dossier déjà sélectionné :", result.path);
+    musicStore.musicFolder = result.path;
 
     // Chargement progressif : naviguer vers /songs immédiatement,
     // les métadonnées se chargent en arrière-plan
@@ -163,44 +154,26 @@ onMounted(async() => {
 </script>
 
 <style scoped>
-/* Zone de titre personnalisée */
-.titlebar {
-  -webkit-app-region: drag; /* Permet de déplacer la fenêtre */
-  height: 36px;
-  width: 100%;
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 1000;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  /* background: rgba(0, 0, 0, 0.3); */
-  backdrop-filter: blur(10px);
-  /* border-bottom: 1px solid rgba(255, 255, 255, 0.1); */
-  background: linear-gradient(rgba(255,255,255,0),rgba(255,255,255,0))
+/* Barre du haut : sert de poignée pour déplacer la fenêtre */
+.topbar {
+  -webkit-app-region: drag;
+  height: var(--topbar-h);
 }
-
-.titlebar-content {
-  display: flex;
-  align-items: center;
-  padding: 0 16px;
-  flex: 1;
-}
+.topbar--compact { height: 40px; }
 
 .app-title {
   color: white;
-  font-weight: 500;
-  font-size: 16px;
+  font-weight: 600;
+  font-size: 15px;
+  letter-spacing: -0.01em;
   user-select: none;
 }
 
-/* Boutons de contrôle de fenêtre */
 .window-controls {
   display: flex;
+  align-self: flex-start;
   height: 32px;
-  -webkit-app-region: no-drag; /* Les boutons ne doivent pas déplacer la fenêtre */
+  -webkit-app-region: no-drag;
 }
 
 .control-btn {
@@ -215,30 +188,12 @@ onMounted(async() => {
   cursor: pointer;
   transition: background-color 0.2s ease;
 }
+.control-btn:hover { background: rgba(255, 255, 255, 0.15); }
+.close-btn:hover { background: #e81123 !important; }
 
-.control-btn:hover {
-  background: rgba(255, 255, 255, 0.1);
-}
-
-.close-btn:hover {
-  background: #e81123 !important;
-}
-
-.minimize-btn:hover,
-.maximize-btn:hover {
-  background: rgba(255, 255, 255, 0.2);
-}
-
-/* Ajuster le contenu principal */
-.main-content {
-  margin-top: 36px; /* Même hauteur que la titlebar */
-}
-
-/* Les éléments interactifs dans la titlebar */
-.titlebar button, 
-.titlebar input, 
-.titlebar select,
-.no-drag {
-  -webkit-app-region: no-drag;
+.content-panel {
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(16px);
 }
 </style>

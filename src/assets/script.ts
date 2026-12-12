@@ -44,6 +44,31 @@ interface PlaybackState {
   isLoading: boolean;
 }
 
+export type PlayerPosition = 'top' | 'bottom';
+const PLAYER_POSITION_KEY = 'musichopper.playerPosition';
+
+const ACCENT_KEY = 'musichopper.accentColor';
+
+// Réglages d'interface gardés dans le localStorage ; s'il est indisponible, ils valent pour la session
+function readSetting(key: string, fallback: string): string {
+  try {
+    return localStorage.getItem(key) || fallback;
+  } catch {
+    return fallback;
+  }
+}
+function writeSetting(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // stockage indisponible
+  }
+}
+
+function readPlayerPosition(): PlayerPosition {
+  return readSetting(PLAYER_POSITION_KEY, 'top') === 'bottom' ? 'bottom' : 'top';
+}
+
 export const useMusicStore = defineStore("music", {
   state: () => ({
     // ... (tout votre 'state' reste inchangé)
@@ -130,8 +155,26 @@ export const useMusicStore = defineStore("music", {
     // Queue de lecture suivante
     playQueue: [] as Track[],
 
-    // Couleur principale de l'app
-    mainColor: '#0891B2',
+    // Couleur principale de l'app (mémorisée entre deux lancements)
+    mainColor: readSetting(ACCENT_KEY, '#0891B2'),
+
+    // Dossier de musique en cours (affiché dans les réglages)
+    musicFolder: '' as string,
+
+    // Texte saisi dans la recherche de la barre latérale
+    searchQuery: '',
+
+    // Position de la barre de lecture : en haut (intégrée) ou en bas de la fenêtre
+    playerPosition: readPlayerPosition(),
+
+    // Panneau latéral ouvert (paroles ou file d'attente), partagé par la barre et le plein écran
+    sidePanel: null as null | 'lyrics' | 'queue',
+
+    // Demande de déplacement dans le morceau (ex. clic sur une ligne de paroles), exécutée par le lecteur
+    seekRequest: null as null | { time: number; at: number },
+
+    // Incrémenté pour demander au lecteur de basculer lecture/pause
+    playToggleRequest: 0,
 
     // Progression du chargement progressif des métadonnées
     loadingProgress: {
@@ -223,6 +266,20 @@ export const useMusicStore = defineStore("music", {
     //changer la couleur principale
     updateMainColor(color: string){
       this.mainColor = color;
+      writeSetting(ACCENT_KEY, color);
+    },
+
+    requestSeek(time: number) {
+      this.seekRequest = { time, at: Date.now() };
+    },
+
+    toggleSidePanel(panel: 'lyrics' | 'queue') {
+      this.sidePanel = this.sidePanel === panel ? null : panel;
+    },
+
+    setPlayerPosition(position: PlayerPosition) {
+      this.playerPosition = position;
+      writeSetting(PLAYER_POSITION_KEY, position);
     },
 
     // === ACTIONS MUSIQUES EXISTANTES ===
@@ -427,9 +484,10 @@ export const useMusicStore = defineStore("music", {
       this.playbackState = { ...this.playbackState, ...newState };
     },
 
+    // Demande au lecteur de basculer lecture/pause ; c'est lui qui met à jour l'état
+    // (avant, seul l'état changeait et la musique continuait de jouer)
     togglePlay() {
-      this.playbackState.isPlaying = !this.playbackState.isPlaying;
-      this.playbackState.isPaused = !this.playbackState.isPlaying;
+      this.playToggleRequest++;
     },
 
     play() {

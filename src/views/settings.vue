@@ -1,78 +1,150 @@
 <template>
-    <div class="relative text-white w-full h-full p-2 overflow-hidden">
-      <div 
-        :style="{ '--main-color': mainColor }"
-        class="flex flex-col space-y-2 w-full h-full p-3"
-      >
-        <h1 class="text-4xl font-semibold">Settings</h1>
+  <div class="relative text-white h-full flex flex-col min-h-0" :style="{ '--accent': musicStore.mainColor }">
+    <div class="flex-1 min-h-0 overflow-y-auto scrollBar p-5">
+      <div class="mx-auto flex max-w-2xl flex-col gap-6">
+        <h1 class="text-3xl font-semibold tracking-tight">Réglages</h1>
 
-        <div class="flex flex-col space-y-6 w-full h-full p-3 overflow-auto">
-          <div class="flex flex-col w-full text-xl space-y-3">
-              <h3>Libraries</h3>
-              <div :class="`relative flex w-[50%] bg-white/10 space-x-2 text-base rounded-md p-2 px-4 justify-between items-center border border-white/20`">
-                  <div class="flex justify-center items-center space-x-2">
-                      <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-6">
-                          <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 12.75V12A2.25 2.25 0 0 1 4.5 9.75h15A2.25 2.25 0 0 1 21.75 12v.75m-8.69-6.44-2.12-2.12a1.5 1.5 0 0 0-1.061-.44H4.5A2.25 2.25 0 0 0 2.25 6v12a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18V9a2.25 2.25 0 0 0-2.25-2.25h-5.379a1.5 1.5 0 0 1-1.06-.44Z" />
-                      </svg>
-  
-                      <div>Location of the music library</div>
-                  </div>
-
-                  <div class="flex space-x-2 justify-center items-center">
-                      <span :class="`bg-[var(--main-color)] text-white text-sm p-1 px-3 rounded-md cursor-pointer`" @click="selectFolder()">Add a folder</span>
-                      <span :class="`flex`">
-                          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-5">
-                              <path stroke-linecap="round" stroke-linejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5" />
-                          </svg>
-                      </span>
-                  </div>
+        <!-- Bibliothèque -->
+        <section class="flex flex-col gap-2">
+          <h2 class="section-title">Bibliothèque</h2>
+          <div class="settings-card">
+            <div class="settings-row">
+              <div class="row-label">
+                <p class="row-title">Dossier de musique</p>
+                <p class="row-desc font-mono truncate" :title="musicStore.musicFolder">{{ musicStore.musicFolder || 'Aucun dossier choisi' }}</p>
               </div>
-          </div>
-
-          <div class="flex flex-col w-full text-xl space-y-3">
-              <h3>Style</h3>
-              <div>
-                <p>Main color</p>
-                <input type="color" class="w-20 h-10 rounded-md border-0 cursor-pointer" v-model="musicStore.mainColor" @change="changeAppMainColor('main')" />
-              </div>
-          </div>
-        </div>
-
-        <div v-if="isloading" class="absolute left-0 -top-[10%] flex justify-center items-center w-full h-[110%] bg-black/30 backdrop-blur-md  z-10">
-            <div class="flex flex-col items-center space-y-4">
-              <span :class="`flex text-[var(--main-color)]`">
-                  <svg class="size-20" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><radialGradient id="a12" cx=".66" fx=".66" cy=".3125" fy=".3125" gradientTransform="scale(1.5)"><stop offset="0" stop-color="currentColor"></stop><stop offset=".3" stop-color="currentColor" stop-opacity=".9"></stop><stop offset=".6" stop-color="currentColor" stop-opacity=".6"></stop><stop offset=".8" stop-color="currentColor" stop-opacity=".3"></stop><stop offset="1" stop-color="currentColor" stop-opacity="0"></stop></radialGradient><circle transform-origin="center" fill="none" stroke="url(#a12)" stroke-width="14" stroke-linecap="round" stroke-dasharray="200 1000" stroke-dashoffset="0" cx="100" cy="100" r="70"><animateTransform type="rotate" attributeName="transform" calcMode="spline" dur="2" values="360;0" keyTimes="0;1" keySplines="0 0 1 1" repeatCount="indefinite"></animateTransform></circle><circle transform-origin="center" fill="none" opacity=".2" stroke="currentColor" stroke-width="14" stroke-linecap="round" cx="100" cy="100" r="70"></circle></svg>
-              </span>
-              <p class="text-sm text-white/70">Analyse de la bibliothèque...</p>
+              <button class="btn btn--primary" @click="selectFolder()">{{ musicStore.musicFolder ? 'Changer…' : 'Choisir un dossier…' }}</button>
             </div>
-        </div>
+            <div class="settings-row">
+              <div class="row-label">
+                <p class="row-title">Contenu</p>
+                <p class="row-desc">Les sous-dossiers sont inclus. Formats lus : MP3, FLAC, WAV, OGG, M4A, AAC.</p>
+              </div>
+            </div>
+            <div class="stats">
+              <div v-for="stat in stats" :key="stat.label" class="stat">
+                <p class="stat-value">{{ stat.value }}</p>
+                <p class="stat-label">{{ stat.label }}</p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Apparence -->
+        <section class="flex flex-col gap-2">
+          <h2 class="section-title">Apparence</h2>
+          <div class="settings-card">
+            <div class="settings-row settings-row--stack">
+              <div class="row-label">
+                <p class="row-title">Couleur d'accent</p>
+                <p class="row-desc">Utilisée pour le morceau en cours, les boutons et la progression.</p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2" role="radiogroup" aria-label="Couleur d'accent">
+                <button
+                  v-for="color in accentPresets" :key="color"
+                  role="radio" :aria-checked="sameColor(color)" :aria-label="color"
+                  :class="['swatch', { 'is-selected': sameColor(color) }]"
+                  :style="{ background: color }"
+                  @click="setAccent(color)"
+                ></button>
+                <label :class="['swatch swatch--custom', { 'is-selected': !accentPresets.some(sameColor) }]" title="Couleur personnalisée">
+                  <input type="color" :value="musicStore.mainColor" @input="setAccent($event.target.value)" aria-label="Couleur personnalisée" />
+                </label>
+              </div>
+            </div>
+
+            <div class="settings-row settings-row--stack">
+              <div class="row-label">
+                <p class="row-title">Position du lecteur</p>
+                <p class="row-desc">Intégré à la barre du haut, ou en bas de la fenêtre comme avant.</p>
+              </div>
+              <div class="flex gap-3" role="radiogroup" aria-label="Position du lecteur">
+                <button
+                  v-for="option in playerPositions" :key="option.value"
+                  type="button" role="radio"
+                  :aria-checked="musicStore.playerPosition === option.value"
+                  @click="musicStore.setPlayerPosition(option.value)"
+                  :class="['position-option', { 'is-selected': musicStore.playerPosition === option.value }]"
+                >
+                  <!-- Aperçu schématique de la disposition -->
+                  <span class="flex h-14 w-24 flex-col gap-1 rounded-md bg-black/40 p-1">
+                    <span v-if="option.value === 'top'" class="h-2.5 rounded-sm bg-[var(--accent)]"></span>
+                    <span class="flex flex-1 gap-1">
+                      <span class="w-4 rounded-sm bg-white/20"></span>
+                      <span class="flex-1 rounded-sm bg-white/10"></span>
+                    </span>
+                    <span v-if="option.value === 'bottom'" class="h-2.5 rounded-sm bg-[var(--accent)]"></span>
+                  </span>
+                  <span class="text-[13px]">{{ option.label }}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- À propos -->
+        <section class="flex flex-col gap-2 pb-4">
+          <h2 class="section-title">À propos</h2>
+          <div class="settings-card">
+            <div class="settings-row">
+              <div class="row-label">
+                <p class="row-title">MusicHopper</p>
+                <p class="row-desc">Lecteur de musique local. Les paroles proviennent de Lrclib.net.</p>
+              </div>
+            </div>
+            <div class="settings-row">
+              <div class="row-label">
+                <p class="row-title">Raccourcis</p>
+                <p class="row-desc">Espace : lecture / pause · Échap : quitter le plein écran ou vider la recherche</p>
+              </div>
+            </div>
+          </div>
+        </section>
       </div>
     </div>
+
+    <div v-if="isloading" class="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-black/40 backdrop-blur-md">
+      <span class="spinner" aria-hidden="true"></span>
+      <p class="text-sm text-white/70">Analyse de la bibliothèque…</p>
+    </div>
+  </div>
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue';
+import { computed, ref } from 'vue';
 import router from '@/router';
 import { useMusicStore } from '@/assets/script';
+import { groupByAlbum, groupByArtist, formatLongDuration, totalDuration } from '@/utils/library';
 
 const isloading = ref(false);
 const musicStore = useMusicStore();
-let mainColor = musicStore.mainColor;
+
+// Chemin commun à tous les fichiers choisis = dossier sélectionné
+const commonFolder = (files) => {
+  // Les chemins arrivent tels quels après « file:// » (sans encodage)
+  const paths = files.map((f) => String(f.src || f.path || f).replace(/^file:\/\//, ''));
+  if (!paths.length) return '';
+  const split = paths.map((p) => p.split(/[\\/]/));
+  const first = split[0].slice(0, -1);
+  let n = first.length;
+  for (const parts of split) {
+    let i = 0;
+    while (i < n && parts[i] === first[i]) i++;
+    n = i;
+  }
+  const sep = paths[0].includes('\\') && !paths[0].includes('/') ? '\\' : '/';
+  return first.slice(0, n).join(sep) || sep;
+};
 
 // Sélection manuelle d'un dossier
 const selectFolder = async () => {
+  if (!window.electron) return;
   isloading.value = true;
-
-  if (!window.electron) {
-    alert("Electron n'est pas disponible !");
-    isloading.value = false;
-    return;
-  }
-
   const files = await window.electron.openFolderDialog();
   isloading.value = false;
 
   if (files && files.length > 0) {
+    musicStore.musicFolder = commonFolder(files);
     // Chargement progressif : naviguer vers /songs immédiatement
     // puis enrichir les métadonnées en arrière-plan
     await musicStore.loadTracksProgressively(files, () => {
@@ -81,15 +153,111 @@ const selectFolder = async () => {
   }
 };
 
-// Fonction pour le changement des couleurs de l'app
-function changeAppMainColor(type) {
-  if (type === 'main') {
-    musicStore.updateMainColor(musicStore.mainColor)
-    document.documentElement.style.setProperty('--scrollBar-color', musicStore.mainColor);
-  }
-}
-
-onMounted(async () => {
-
+const stats = computed(() => {
+  const albums = groupByAlbum(musicStore.tracks);
+  return [
+    { label: 'Morceaux', value: musicStore.tracks.length },
+    { label: 'Albums', value: albums.length },
+    { label: 'Artistes', value: groupByArtist(albums).length },
+    { label: 'Durée totale', value: formatLongDuration(totalDuration(musicStore.tracks)) },
+  ];
 });
+
+const accentPresets = ['#0891B2', '#FA2D48', '#FF9500', '#FFCC00', '#34C759', '#5856D6', '#AF52DE', '#FF2D92'];
+const sameColor = (c) => c.toLowerCase() === String(musicStore.mainColor).toLowerCase();
+const setAccent = (color) => {
+  musicStore.updateMainColor(color);
+  document.documentElement.style.setProperty('--scrollBar-color', color);
+};
+
+const playerPositions = [
+  { value: 'top', label: 'En haut' },
+  { value: 'bottom', label: 'En bas' },
+];
 </script>
+
+<style scoped>
+.section-title {
+  padding-left: 0.25rem;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: rgba(255, 255, 255, 0.5);
+}
+.settings-card {
+  overflow: hidden;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.85rem 1rem;
+}
+.settings-row + .settings-row, .settings-row + .stats { border-top: 1px solid rgba(255, 255, 255, 0.07); }
+.settings-row--stack { flex-direction: column; align-items: flex-start; gap: 0.75rem; }
+.row-label { min-width: 0; }
+.row-title { font-size: 14px; font-weight: 500; }
+.row-desc { margin-top: 2px; font-size: 12px; color: rgba(255, 255, 255, 0.5); }
+
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); }
+.stat { padding: 0.85rem 1rem; }
+.stat + .stat { border-left: 1px solid rgba(255, 255, 255, 0.07); }
+.stat-value { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.stat-label { font-size: 11px; color: rgba(255, 255, 255, 0.5); }
+
+.btn {
+  flex: none;
+  padding: 0.4rem 0.9rem;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.1);
+  transition: filter 0.15s ease;
+}
+.btn--primary { background: var(--accent); }
+.btn:hover { filter: brightness(1.12); }
+
+.swatch {
+  position: relative;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.15);
+  transition: transform 0.15s ease;
+}
+.swatch:hover { transform: scale(1.1); }
+.swatch.is-selected { box-shadow: 0 0 0 2px #1c1c1e, 0 0 0 4px #fff; }
+.swatch--custom {
+  overflow: hidden;
+  cursor: pointer;
+  background: conic-gradient(#f43, #fc0, #3c6, #0bf, #85f, #f3a, #f43);
+}
+.swatch--custom input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+
+.position-option {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+.position-option:hover { background: rgba(255, 255, 255, 0.05); }
+.position-option.is-selected { border-color: var(--accent); background: rgba(255, 255, 255, 0.08); }
+
+.spinner {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, 0.15);
+  border-top-color: var(--accent);
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+</style>

@@ -1,8 +1,11 @@
 <template>
     <div class="text-white h-full p-2 flex flex-col">
-        <div class="flex flex-col space-y-4 flex-1 min-h-0 p-3">
+        <div class="songs-table flex flex-col space-y-4 flex-1 min-h-0 p-3">
           <div class="flex items-center justify-between">
-            <h1 class="text-4xl font-semibold">Songs</h1>
+            <div class="flex items-baseline gap-3">
+              <h1 class="text-3xl font-semibold tracking-tight">Morceaux</h1>
+              <p class="text-sm text-white/50">{{ trackCountLabel }}</p>
+            </div>
 
             <div class="flex items-center space-x-4">
               <!-- Filtre par favoris -->
@@ -64,50 +67,62 @@
           </div>
 
           <!-- Virtual Scroller : ne rend que les lignes visibles → scroll fluide même avec 1000+ pistes -->
+          <div class="col-header !mb-0 flex items-center px-2 pb-1 text-[11px] font-medium text-white/45 border-b border-white/10">
+            <span class="col-title flex gap-3"><span class="w-8 flex-none text-center">#</span><span class="pl-12">Titre</span></span>
+            <span class="col-artist">Artiste</span>
+            <span class="col-album">Album</span>
+            <span class="w-20 flex-none text-right pr-2">Durée</span>
+            <span class="w-8 flex-none"></span>
+          </div>
+
+          <p v-if="displayedTracks.length === 0" class="!mt-0 py-10 text-center text-sm text-white/50">
+            {{ musicStore.searchQuery ? `Aucun morceau ne correspond à « ${musicStore.searchQuery} ».` : showOnlyFavorites ? 'Aucun favori pour l\'instant : cliquez sur le cœur d\'un morceau pour l\'ajouter.' : 'Aucun morceau dans ce dossier.' }}
+          </p>
+
           <RecycleScroller
-            class="flex-1 overflow-auto scrollBar px-1"
+            class="!mt-1 flex-1 overflow-auto scrollBar px-1"
             :items="displayedTracks"
-            :item-size="60"
+            :item-size="48"
             key-field="id"
             v-slot="{ item: track, index }"
           >
             <div
               @click="playTrack(index)"
-              :style="{ '--main-color': isActiveTrack(track) ? mainColor : 'transparent' }"
-              :class="`w-full h-[56px] mb-1 ${index % 2 === 0 ? 'bg-white/10' : 'bg-transparent'} bg-[var(--main-color)]/20 border-2 border-[var(--main-color)]/30 px-2 rounded-md cursor-pointer hover:bg-white/20 transition-colors group flex items-center`"
+              @dblclick.prevent
+              :style="{ '--accent': mainColor }"
+              :class="['song-row group flex items-center w-full h-[46px] px-2 rounded-md cursor-pointer', { 'is-odd': index % 2 === 1, 'is-active': isActiveTrack(track) }]"
             >
-              <div class="flex w-full items-center justify-between text-[0.76em] font-light">
+              <div class="flex w-full items-center text-[13px]">
                 <!-- Colonne titre -->
                 <div
-                  :style="{ '--text-color': isActiveTrack(track) ? mainColor : 'white' }"
-                  class="flex w-[24%] space-x-2 items-center justify-start min-w-0"
+                  class="col-title flex gap-3 items-center min-w-0 pr-4"
                 >
-                  <p class="flex flex-shrink-0 w-8 justify-center">
-                    {{ isActiveTrack(track) && !isPlaying ? '⏸️' : getTrackNumber(track, index) }}
-                  </p>
-
-                  <div class="flex flex-shrink-0 w-11 h-11 bg-black rounded-md overflow-hidden">
-                    <img v-if="track.cover" class="w-full h-full object-cover" :src="track.cover" loading="lazy" alt="">
-                  </div>
-
-                  <!-- Indicateur de lecture animé -->
-                  <span v-if="isActiveTrack(track)" class="text-[var(--text-color)] flex-shrink-0">
-                    <svg v-if="isPlaying" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid" class="size-7 animate-pulse" style="shape-rendering:auto;display:block;background:transparent">
+                  <p class="flex flex-shrink-0 w-8 justify-center text-xs text-white/45 tabular-nums">
+                    <template v-if="!isActiveTrack(track)">{{ getTrackNumber(track, index) }}</template>
+                    <!-- Indicateur de lecture animé -->
+                  <span v-else class="playing-badge flex">
+                    <svg v-if="isPlaying" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid" class="size-5" style="shape-rendering:auto;display:block;background:transparent">
                       <g>
                         <rect fill="currentColor" height="40" width="14" y="30" x="18"><animate begin="-0.18s" keySplines="0 0.5 0.5 1;0 0.5 0.5 1" values="16;30;30" keyTimes="0;0.5;1" calcMode="spline" dur="0.91s" repeatCount="indefinite" attributeName="y"></animate><animate begin="-0.18s" keySplines="0 0.5 0.5 1;0 0.5 0.5 1" values="68;40;40" keyTimes="0;0.5;1" calcMode="spline" dur="0.91s" repeatCount="indefinite" attributeName="height"></animate></rect>
                         <rect fill="currentColor" height="40" width="14" y="30" x="43"><animate begin="-0.09s" keySplines="0 0.5 0.5 1;0 0.5 0.5 1" values="19.5;30;30" keyTimes="0;0.5;1" calcMode="spline" dur="0.91s" repeatCount="indefinite" attributeName="y"></animate><animate begin="-0.09s" keySplines="0 0.5 0.5 1;0 0.5 0.5 1" values="61;40;40" keyTimes="0;0.5;1" calcMode="spline" dur="0.91s" repeatCount="indefinite" attributeName="height"></animate></rect>
                         <rect fill="currentColor" height="40" width="14" y="30" x="68"><animate keySplines="0 0.5 0.5 1;0 0.5 0.5 1" values="19.5;30;30" keyTimes="0;0.5;1" calcMode="spline" dur="0.91s" repeatCount="indefinite" attributeName="y"></animate><animate keySplines="0 0.5 0.5 1;0 0.5 0.5 1" values="61;40;40" keyTimes="0;0.5;1" calcMode="spline" dur="0.91s" repeatCount="indefinite" attributeName="height"></animate></rect>
                       </g>
                     </svg>
-                    <svg v-else xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="size-7">
+                    <svg v-else xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="size-4">
                       <path fill-rule="evenodd" d="M6.75 5.25a.75.75 0 0 1 .75-.75H9a.75.75 0 0 1 .75.75v13.5a.75.75 0 0 1-.75.75H7.5a.75.75 0 0 1-.75-.75V5.25Zm7.5 0A.75.75 0 0 1 15 4.5h1.5a.75.75 0 0 1 .75.75v13.5a.75.75 0 0 1-.75.75H15a.75.75 0 0 1-.75-.75V5.25Z" clip-rule="evenodd" />
                     </svg>
                   </span>
+                  </p>
+
+                  <div class="relative flex flex-shrink-0 w-9 h-9 bg-black/40 rounded overflow-hidden">
+                    <img v-if="track.cover" class="w-full h-full object-cover" :src="track.cover" loading="lazy" alt="">
+                  </div>
 
                   <!-- Bouton favoris -->
                   <button
                     @click.stop="toggleFavorite(track)"
-                    class="opacity-0 group-hover:opacity-100 transition-opacity p-1 hover:bg-white/10 rounded flex-shrink-0"
+                    :class="['order-last p-1 hover:bg-white/10 rounded flex-shrink-0 transition-opacity', isTrackFavorite(track.id) ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100']"
+                    :aria-label="isTrackFavorite(track.id) ? 'Retirer des favoris' : 'Ajouter aux favoris'"
                   >
                     <svg v-if="isTrackFavorite(track.id)" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="w-4 h-4 text-red-500">
                       <path d="m11.645 20.91-.007-.003-.022-.012a15.247 15.247 0 0 1-.383-.218 25.18 25.18 0 0 1-4.244-3.17C4.688 15.36 2.25 12.174 2.25 8.25 2.25 5.322 4.714 3 7.688 3A5.5 5.5 0 0 1 12 5.052 5.5 5.5 0 0 1 16.313 3c2.973 0 5.437 2.322 5.437 5.25 0 3.925-2.438 7.111-4.739 9.256a25.175 25.175 0 0 1-4.244 3.17 15.247 15.247 0 0 1-.383.219l-.022.012-.007.004-.003.001a.752.752 0 0 1-.704 0l-.003-.001Z" />
@@ -119,34 +134,32 @@
 
                   <!-- Titre + barre de progression active -->
                   <div class="flex flex-col min-w-0 flex-1">
-                    <p class="font-medium text-[var(--text-color)]/90 truncate">{{ track.title }}</p>
-                    <div v-if="isActiveTrack(track)" class="w-full bg-white/20 rounded-full h-1 mt-1">
-                      <div class="bg-[var(--text-color)] h-full rounded-full transition-all duration-300" :style="{ width: progressPercentage + '%' }"></div>
-                    </div>
+                    <p class="song-title truncate">{{ track.title }}</p>
                   </div>
                 </div>
 
                 <!-- Colonne artiste -->
-                <div class="flex w-[24%] justify-center items-center truncate">
-                  <p :style="{ '--text-color': isActiveTrack(track) ? mainColor : 'white' }" class="truncate text-[var(--text-color)]/90">{{ track.artist }}</p>
+                <div class="col-artist min-w-0">
+                  <p class="truncate text-white/65">{{ track.artist }}</p>
                 </div>
 
                 <!-- Colonne album -->
-                <div class="flex w-[24%] justify-center items-center truncate">
-                  <p :style="{ '--text-color': isActiveTrack(track) ? mainColor : 'white' }" class="truncate text-[var(--text-color)]/90">{{ track.album }}</p>
+                <div class="col-album min-w-0">
+                  <p class="truncate text-white/65">{{ track.album }}</p>
                 </div>
 
                 <!-- Durée -->
-                <div class="flex w-[12.5%] justify-end items-center">
-                  <p class="text-white/50">{{ isActiveTrack(track) ? formattedTime.currentTime + ' / ' + formattedTime.totalTime : formatDuration(track.duration || 0) }}</p>
+                <div class="flex w-20 flex-none justify-end items-center pr-2">
+                  <p class="text-xs text-white/50 tabular-nums">{{ isActiveTrack(track) ? formattedTime.currentTime + ' / ' + formattedTime.totalTime : formatDuration(track.duration || 0) }}</p>
                 </div>
 
                 <!-- Menu contextuel -->
-                <div class="flex w-[12.5%] justify-end items-center">
+                <div class="flex w-8 flex-none justify-end items-center">
                   <div class="relative">
                     <button
                       @click.stop="toggleTrackMenu(track.id)"
-                      class="opacity-0 group-hover:opacity-100 p-1 hover:bg-white/10 rounded transition-all"
+                      class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1 hover:bg-white/10 rounded transition-all"
+                      aria-label="Plus d'options"
                     >
                       <svg viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" class="size-4">
                         <path d="M4 8C4 9.10457 3.10457 10 2 10C0.895431 10 0 9.10457 0 8C0 6.89543 0.895431 6 2 6C3.10457 6 4 6.89543 4 8Z" fill="currentColor"/>
@@ -297,11 +310,21 @@ const progressPercentage = computed(() => musicStore.getProgressPercentage);
 const formattedTime = computed(() => musicStore.getFormattedState);
 
 const displayedTracks = computed(() => {
+  let list = tracksList.value;
   if (showOnlyFavorites.value) {
     const favorites = musicStore.getPlaylistById('favorites');
-    return favorites ? favorites.tracks : [];
+    list = favorites ? favorites.tracks : [];
   }
-  return tracksList.value;
+  const query = musicStore.searchQuery.trim().toLowerCase();
+  if (!query) return list;
+  return list.filter((track) =>
+    [track.title, track.artist, track.album].some((field) => field?.toLowerCase().includes(query))
+  );
+});
+
+const trackCountLabel = computed(() => {
+  const n = displayedTracks.value.length;
+  return `${n} morceau${n > 1 ? 'x' : ''}`;
 });
 
 // Fonctions
@@ -458,6 +481,24 @@ onUnmounted(() => {
 
 .animate-slide-up {
   animation: slide-up 0.3s ease-out;
+}
+
+/* Tableau des morceaux, façon Apple Music : colonnes alignées, lignes alternées discrètes */
+.col-title { flex: 2 1 0; min-width: 0; }
+.col-artist, .col-album { flex: 1 1 0; min-width: 0; padding-right: 1rem; }
+
+.song-row { transition: background-color 0.12s ease; }
+.song-row.is-odd { background: rgba(255, 255, 255, 0.035); }
+.song-row:hover { background: rgba(255, 255, 255, 0.09); }
+.song-row.is-active { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.song-row .song-title { color: rgba(255, 255, 255, 0.92); }
+.song-row.is-active .song-title,
+.song-row.is-active .playing-badge { color: var(--accent); }
+
+/* La largeur dépend aussi du panneau paroles/file : on se base sur le conteneur */
+.songs-table { container-type: inline-size; }
+@container (max-width: 620px) {
+  .col-album { display: none; }
 }
 
 /* RecycleScroller doit avoir une hauteur explicite pour fonctionner */

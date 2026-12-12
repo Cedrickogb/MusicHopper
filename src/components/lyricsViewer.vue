@@ -1,65 +1,55 @@
 <template>
-  <div 
-    :class="`lyrics-container ${props.mini ? `` : `p-4` } w-full h-full flex justify-center items-center`"
-    :style="{ '--main-color':  mainColor }"
+  <div
+    :class="['lyrics-container w-full h-full flex justify-center items-center', props.mini ? 'is-mini' : 'is-full']"
+    :style="{ '--main-color': mainColor }"
   >
-    
     <div v-if="loading" class="loading">
-      <p class="text-[var(--main-color)] animate-pulse">Recherche des paroles...</p>
+      <p class="text-white/60 animate-pulse">Recherche des paroles…</p>
     </div>
-    
-    <div v-else-if="lyricsData" class="flex flex-col h-full w-full justify-center items-center relative">
-      
-      <div 
+
+    <div v-else-if="lyricsData" class="flex flex-col h-full w-full relative">
+      <!-- Paroles façon Apple Music : grandes lignes en gras, alignées à gauche, la ligne chantée ressort -->
+      <div
         ref="lyricsContainer"
-        class="lyrics-scroll-area flex flex-col gap-4 bg-black/40 backdrop-blur-sm text-white font-Poppins p-6 overflow-y-auto rounded-lg scrollBar transition-all duration-500 w-full text-center"
-        :class="props.mini ? 'h-[99%]' : 'max-h-[60vh]'"
+        :class="['lyrics-scroll flex-1 min-h-0 overflow-y-auto scrollBar', { 'is-browsing': userBrowsing, 'is-synced': lyricsData.isSynced }]"
+        @wheel.passive="onUserScroll"
+        @touchmove.passive="onUserScroll"
       >
+        <div class="lyrics-spacer-top"></div>
+
         <template v-if="lyricsData.isSynced">
-          <p 
-            v-for="(line, index) in processedLyrics" 
+          <p
+            v-for="(line, index) in processedLyrics"
             :key="index"
-            :ref="(el) => setLineRef(el, index)" 
-            class="lyrics-line transition-all duration-500 ease-out py-2 rounded px-4 cursor-pointer hover:bg-white/5"
-            :class="[
-              // Style pour la ligne active
-              currentLineIndex === index 
-                ? (line.isInstrumental 
-                    ? `text-white tracking-[0.1em] scale-150 animate-pulse font-bold` // Style spécial pour les points
-                    : `text-white font-bold ${props.mini ? `text-[18px]` : `text-[25px]`} opacity-100 active-line-glow` // Style standard
-                  )
-                : (line.isInstrumental
-                    ? `text-gray-600 tracking-[0.5em] scale-90 opacity-30` // Points inactifs
-                    : `text-gray-400 opacity-50 blur-[0.3px] ${props.mini ? `text-[16px]` : `text-[20px]`}` // Texte inactif
-                  )
-            ]"
+            :ref="(el) => setLineRef(el, index)"
+            :class="['lyrics-line', lineState(index), { 'is-instrumental': line.isInstrumental }]"
+            :style="{ '--distance': Math.min(Math.abs(index - currentLineIndex), 4) }"
             @click="seekToLine(line.time)"
           >
-            {{ line.text }}
+            <template v-if="line.isInstrumental">
+              <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+            </template>
+            <template v-else>{{ line.text }}</template>
           </p>
         </template>
 
         <template v-else>
-           <p 
-            v-for="(line, index) in lyricsData.parsedLyrics" 
-            :key="index" 
-            class="text-gray-200 py-1 opacity-90"
-          >
+          <p v-for="(line, index) in lyricsData.parsedLyrics" :key="index" class="lyrics-line is-static">
             {{ line.text }}
           </p>
         </template>
 
-        <div class="h-[50%] w-full"></div>
+        <div class="lyrics-spacer-bottom"></div>
       </div>
 
-      <small class="lyrics-source mt-3 text-xs text-gray-500 font-mono">
+      <small class="lyrics-source mt-2 text-xs text-white/40 font-mono text-center">
         Source: {{ lyricsData.source }} {{ lyricsData.isSynced ? 'Synced' : 'Text' }}
       </small>
     </div>
-    
+
     <div v-else class="flex flex-col text-sm text-white justify-center items-center text-center gap-4 opacity-80">
       <p>Aucune parole trouvée pour cette chanson</p>
-      <button @click="searchLyrics" class="px-4 py-2 bg-cyan-900/50 hover:bg-cyan-600 text-cyan-100 rounded-full transition-all text-xs uppercase tracking-wider border border-cyan-700">
+      <button @click="searchLyrics" class="px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-full transition-all text-xs uppercase tracking-wider border border-white/20">
         Réessayer
       </button>
     </div>
@@ -67,7 +57,7 @@
 </template>
 
 <script setup>
-import { ref, watch, computed } from 'vue'; // Ajout de computed
+import { ref, watch, onUnmounted } from 'vue';
 import { useMusicStore } from '../assets/script';
 
 const props = defineProps({
@@ -188,50 +178,108 @@ watch(
   }
 );
 
+// Quand l'utilisateur fait défiler lui-même, on arrête de suivre la ligne chantée quelques secondes
+// et on retire le flou (comme sur Apple Music)
+const userBrowsing = ref(false);
+let browseTimer = null;
+const onUserScroll = () => {
+  userBrowsing.value = true;
+  clearTimeout(browseTimer);
+  browseTimer = setTimeout(() => {
+    userBrowsing.value = false;
+    scrollToActiveLine(currentLineIndex.value);
+  }, 3000);
+};
+
+const lineState = (index) => {
+  if (index === currentLineIndex.value) return 'is-active';
+  return index < currentLineIndex.value ? 'is-past' : 'is-upcoming';
+};
+
+// Place la ligne chantée au tiers supérieur de la zone, avec un défilement doux
 const scrollToActiveLine = (index) => {
+  if (userBrowsing.value) return;
   const element = lineRefs.value[index];
-  if (element) {
-    element.scrollIntoView({
-      behavior: 'smooth',
-      block: 'center',
-      inline: 'nearest'
-    });
-  }
+  const container = lyricsContainer.value;
+  if (!element || !container) return;
+  const target = element.offsetTop - container.clientHeight * 0.3;
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  container.scrollTo({ top: Math.max(0, target), behavior: reduceMotion ? 'auto' : 'smooth' });
 };
 
 const seekToLine = (time) => {
-  // Attention: cette logique dépend de ton implémentation audio
-  // musicStore.seek(time); 
-  console.log("Seek to:", time);
+  if (typeof time !== 'number') return;
+  musicStore.requestSeek(time);
+  userBrowsing.value = false;
 };
 
 watch(() => props.currentTrack, searchLyrics, { immediate: true });
+onUnmounted(() => clearTimeout(browseTimer));
 watch(() => musicStore.mainColor, (color) => {
   mainColor.value = color; // Correction: .value nécessaire avec ref
 });
 </script>
 
 <style scoped>
-.lyrics-line:empty::before {
-  content: ' ';
-  white-space: pre;
-}
+.lyrics-container.is-full { padding: 1rem; }
 
-.active-line-glow {
-  text-shadow: 0 0 20px rgba(255, 255, 255, 0.992);
+/* Zone de défilement : les bords s'estompent en haut et en bas */
+.lyrics-scroll {
+  position: relative;
+  padding: 0 1.25rem;
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 12%, #000 80%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 12%, #000 80%, transparent 100%);
 }
+.lyrics-scroll::-webkit-scrollbar { display: none; }
+.lyrics-spacer-top { height: 30%; }
+.lyrics-spacer-bottom { height: 60%; }
 
-.scrollBar::-webkit-scrollbar {
-  width: 6px;
-}
-.scrollBar::-webkit-scrollbar-track {
-  background: rgba(0, 0, 0, 0.1);
-}
-.scrollBar::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.1);
+.lyrics-line {
+  --line-size: 30px;
+  margin: 0;
+  padding: 0.45em 0.5rem;
   border-radius: 10px;
+  font-size: var(--line-size);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  text-align: left;
+  color: #fff;
+  transform-origin: left center;
+  transition: opacity 0.5s ease, filter 0.5s ease, transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1), background-color 0.2s ease;
+  cursor: pointer;
+  user-select: none;
 }
-.scrollBar::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.3);
+.is-mini .lyrics-line { --line-size: 19px; padding: 0.4em 0.35rem; }
+
+/* Lignes non chantées : estompées et légèrement floues selon leur distance */
+.is-synced .lyrics-line { opacity: 0.32; filter: blur(calc(var(--distance) * 0.45px)); transform: scale(0.97); }
+.is-synced .lyrics-line.is-past { opacity: 0.22; }
+.is-synced .lyrics-line.is-active { opacity: 1; filter: none; transform: scale(1); }
+.lyrics-line:not(.is-active):hover { opacity: 0.65; filter: none; background-color: rgba(255, 255, 255, 0.07); }
+.is-browsing .lyrics-line { filter: none; }
+.lyrics-line.is-static { opacity: 0.9; cursor: default; filter: none; transform: none; }
+
+/* Passage instrumental : trois points qui grossissent tour à tour */
+.lyrics-line.is-instrumental { display: flex; gap: 0.35em; align-items: center; height: calc(var(--line-size) * 1.6); }
+.dot {
+  width: 0.38em;
+  height: 0.38em;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.6;
+}
+.is-active .dot { animation: dot-breathe 1.8s ease-in-out infinite; }
+.is-active .dot:nth-child(2) { animation-delay: 0.3s; }
+.is-active .dot:nth-child(3) { animation-delay: 0.6s; }
+@keyframes dot-breathe {
+  0%, 100% { transform: scale(0.8); opacity: 0.45; }
+  50% { transform: scale(1.25); opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lyrics-line { transition: none; }
+  .is-active .dot { animation: none; }
 }
 </style>

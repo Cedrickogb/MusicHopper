@@ -6,7 +6,7 @@
     <div class="flex flex-col space-y-4 w-full h-full p-3">
       <!-- En-tête avec bouton créer playlist -->
       <div class="flex items-center justify-between">
-        <h1 class="text-4xl font-semibold">Playlists</h1>
+        <h1 class="text-3xl font-semibold tracking-tight">Playlists</h1>
         <button 
           @click="showCreateModal = true"
           class="flex items-center space-x-2 bg-[var(--main-color)] hover:bg-[var(--main-color)]/80 px-3.5 py-1.5 text-sm rounded-lg transition-alr cursor-pointer"

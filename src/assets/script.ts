@@ -498,6 +498,8 @@ export const useMusicStore = defineStore("music", {
       }
       this.loadingProgress.current = cachedCount;
       console.log(`📦 ${cachedCount} pistes chargées depuis le cache`);
+      // Le morceau repris au lancement a été copié avant le cache : lui donner ses infos
+      this.syncTrackCopies();
 
       // ── Phase 3 : charger les métadonnées manquantes par lots ─────────────────
       await this.enrichTracks(this.tracks.filter(t => t.artist === ''), cachedCount);
@@ -562,6 +564,7 @@ export const useMusicStore = defineStore("music", {
         }
 
         this.loadingProgress.current = cachedCount + Math.min(i + BATCH_SIZE, uncachedTracks.length);
+        this.syncTrackCopies();
       }
 
       // Sauvegarder le nouveau lot de métadonnées dans le cache persistant
@@ -655,6 +658,35 @@ export const useMusicStore = defineStore("music", {
       await this.enrichTracks([...this.tracks]);
       this.loadingProgress = { current: this.tracks.length, total: this.tracks.length, isLoading: false };
       this.refreshPlaylistTracks();
+    },
+
+    /**
+     * Le morceau en cours, la liste en cours et la file d'attente contiennent des copies des pistes.
+     * Quand les tags d'une piste arrivent (cache ou lecture du fichier), on met ces copies à jour.
+     * Si le titre ou l'artiste du morceau en cours change, les paroles sont recherchées à nouveau.
+     */
+    syncTrackCopies() {
+      const byId = new Map(this.tracks.map(t => [t.id, t]));
+      const fresh = (t: Track) => {
+        const lib = t.id ? byId.get(t.id) : undefined;
+        return lib && (lib.artist !== t.artist || lib.title !== t.title || lib.duration !== t.duration || lib.album !== t.album)
+          ? { ...t, ...lib }
+          : t;
+      };
+
+      if (this.activeTracks.some(t => fresh(t) !== t)) this.activeTracks = this.activeTracks.map(fresh);
+      if (this.playQueue.some(t => fresh(t) !== t)) this.playQueue = this.playQueue.map(fresh);
+
+      const current = this.activeTrack;
+      if (current?.id) {
+        const updated = fresh(current);
+        if (updated !== current) {
+          const lyricsKeyChanged = updated.artist !== current.artist || updated.title !== current.title;
+          // Garder la pochette HD déjà chargée par le lecteur (blob:) plutôt que la miniature
+          this.activeTrack = { ...updated, cover: current.cover?.startsWith('blob:') ? current.cover : updated.cover };
+          if (lyricsKeyChanged) this.fetchLyricsForCurrentTrack();
+        }
+      }
     },
 
     /** Remplace les copies de pistes des playlists par leur version à jour dans this.tracks. */

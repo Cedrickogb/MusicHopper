@@ -367,3 +367,48 @@ describe("file d'attente", () => {
     expect(store.playQueue.map(t => t.title)).toEqual(['C', 'B'])
   })
 })
+
+describe('reprise au lancement et infos des morceaux', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    setActivePinia(createPinia())
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+  })
+
+  it('le morceau repris reçoit ses infos du cache, puis ses paroles sont cherchées', async () => {
+    const cache = {
+      'file:///music/b.mp3': { title: 'Titre B', artist: 'Artiste B', album: 'Album', duration: 200, year: 2024, track: '2', cover: null },
+    }
+    const setup = () => {
+      mockElectron()
+      ;(window as any).electron.getCachedMetadata = vi.fn().mockResolvedValue(cache)
+      ;(window as any).electron.getCachedLyrics = vi.fn().mockResolvedValue(null)
+      ;(window as any).electron.saveCachedLyrics = vi.fn().mockResolvedValue({ success: true })
+    }
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ plainLyrics: 'la la' }) })
+    ;(globalThis as any).fetch = fetchMock
+
+    // Première ouverture : on écoute B
+    setup()
+    const first = useMusicStore()
+    await first.loadTracksProgressively(files)
+    first.playTrack(first.tracks, 1)
+    first.saveSession()
+
+    // Relancement : la session est reprise avant l'application du cache (comme dans App.vue)
+    setActivePinia(createPinia())
+    setup()
+    fetchMock.mockClear()
+    const store = useMusicStore()
+    await store.loadTracksProgressively(files, () => { store.restoreSession() })
+    await new Promise(r => setTimeout(r, 0))
+
+    expect(store.activeTrack.artist).toBe('Artiste B')
+    expect(store.activeTrack.title).toBe('Titre B')
+    expect(store.activeTracks[1].artist).toBe('Artiste B')
+    expect(fetchMock).toHaveBeenCalled()
+    expect(String(fetchMock.mock.calls.at(-1)?.[0])).toContain('Artiste')
+    expect(store.currentLyrics?.lyrics).toBe('la la')
+  })
+})

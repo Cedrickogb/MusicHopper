@@ -158,6 +158,7 @@ onUnmounted(() => {
 
 onMounted(async() => {
   musicStore.loadWatchFolderSetting();
+  musicStore.loadSystemSettings();
   applyAppearance(musicStore.appearance);
   document.documentElement.style.setProperty('--scrollBar-color', musicStore.mainColor);
   isloading.value = true

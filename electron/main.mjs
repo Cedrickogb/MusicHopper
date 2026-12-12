@@ -1,4 +1,5 @@
-import { app, BrowserWindow, dialog, ipcMain, net, protocol } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, protocol, Tray } from "electron";
+import os from "os";
 import path from "path";
 import fs from "fs";
 import { Readable } from "stream";
@@ -297,10 +298,105 @@ function debugIconPaths() {
 }
 
 // ─── Création de la fenêtre ────────────────────────────────────────────────────
+// ─── Zone de notification, fermeture et démarrage ─────────────────────────────
+const APP_ICON_PATH = path.join(__dirname, 'icons', 'musicHopper.png');
+let tray = null;
+let isQuitting = false;
+let playerState = { title: '', artist: '', isPlaying: false, hasTrack: false };
+// Lancé à l'ouverture de session : démarrer caché dans la zone de notification
+const startHidden = process.argv.includes('--hidden');
+// Une seule instance : relancer l'app (ex. depuis le menu) réaffiche la fenêtre existante
+const hasInstanceLock = app.requestSingleInstanceLock();
+if (!hasInstanceLock) app.quit();
+
+function showMainWindow() {
+  if (!mainWindow) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function sendTrayCommand(command) {
+  mainWindow?.webContents.send('tray-command', command);
+}
+
+function refreshTrayMenu() {
+  if (!tray) return;
+  const nowPlaying = playerState.hasTrack
+    ? `${playerState.title}${playerState.artist ? ' — ' + playerState.artist : ''}`
+    : 'Aucun morceau';
+  tray.setToolTip(playerState.hasTrack ? `MusicHopper · ${nowPlaying}` : 'MusicHopper');
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: nowPlaying.length > 60 ? nowPlaying.slice(0, 57) + '…' : nowPlaying, enabled: false },
+    { type: 'separator' },
+    { label: playerState.isPlaying ? 'Pause' : 'Lecture', enabled: playerState.hasTrack, click: () => sendTrayCommand('toggle') },
+    { label: 'Suivant', enabled: playerState.hasTrack, click: () => sendTrayCommand('next') },
+    { label: 'Précédent', enabled: playerState.hasTrack, click: () => sendTrayCommand('previous') },
+    { type: 'separator' },
+    { label: 'Afficher MusicHopper', click: showMainWindow },
+    { label: 'Quitter', click: () => { isQuitting = true; app.quit(); } },
+  ]));
+}
+
+function createTray() {
+  if (tray) return;
+  try {
+    const icon = nativeImage.createFromPath(APP_ICON_PATH).resize({ width: 22, height: 22 });
+    tray = new Tray(icon);
+    tray.on('click', showMainWindow);
+    refreshTrayMenu();
+  } catch (err) {
+    console.warn("Zone de notification indisponible :", err.message);
+    tray = null;
+  }
+}
+
+function destroyTray() {
+  tray?.destroy();
+  tray = null;
+}
+
+/** Lancement à l'ouverture de session. Windows et macOS : API d'Electron ; Linux : fichier .desktop. */
+const linuxAutostartPath = path.join(os.homedir(), '.config', 'autostart', 'musichopper.desktop');
+
+function openAtLoginSupport() {
+  if (!app.isPackaged) return { openAtLogin: false, reason: 'dev' };
+  return { openAtLogin: true, reason: '' };
+}
+
+function getOpenAtLogin() {
+  if (process.platform === 'linux') return fs.existsSync(linuxAutostartPath);
+  return app.getLoginItemSettings({ args: ['--hidden'] }).openAtLogin;
+}
+
+function setOpenAtLogin(enabled) {
+  if (!openAtLoginSupport().openAtLogin) return false;
+  if (process.platform === 'linux') {
+    if (enabled) {
+      // AppImage : le chemin du fichier .AppImage ; paquet .deb : l'exécutable installé
+      const exec = process.env.APPIMAGE || process.execPath;
+      fs.mkdirSync(path.dirname(linuxAutostartPath), { recursive: true });
+      fs.writeFileSync(linuxAutostartPath, [
+        '[Desktop Entry]',
+        'Type=Application',
+        'Name=MusicHopper',
+        `Exec="${exec}" --hidden`,
+        'X-GNOME-Autostart-enabled=true',
+        '',
+      ].join('\n'));
+    } else if (fs.existsSync(linuxAutostartPath)) {
+      fs.unlinkSync(linuxAutostartPath);
+    }
+  } else {
+    app.setLoginItemSettings({ openAtLogin: enabled, args: ['--hidden'] });
+  }
+  return getOpenAtLogin();
+}
+
 function createWindow() {
   debugIconPaths();
   const isDev = !app.isPackaged;
-  let iconPath;
+  let iconPath = fs.existsSync(APP_ICON_PATH) ? APP_ICON_PATH : undefined;
 
   console.log('Tentative de chargement de l\'icône:', iconPath);
   console.log('Fichier existe:', fs.existsSync(iconPath));
@@ -345,7 +441,17 @@ function createWindow() {
   });
 
   mainWindow.once('ready-to-show', () => {
+    // Démarrage caché seulement si l'app reste accessible depuis la zone de notification
+    if (startHidden && tray) return;
     mainWindow.show();
+  });
+
+  // Fermer la fenêtre : la cacher dans la zone de notification si le réglage est actif
+  mainWindow.on('close', (event) => {
+    if (!isQuitting && store.get('closeToTray', false) && tray) {
+      event.preventDefault();
+      mainWindow.hide();
+    }
   });
 
   console.log("isDev:", isDev);
@@ -370,6 +476,7 @@ function createWindow() {
 
 
 app.whenReady().then(() => {
+  if (!hasInstanceLock) return;
   // Charger le cache métadonnées au démarrage
   loadMetadataCacheFromDisk();
   loadLyricsCacheFromDisk();
@@ -570,11 +677,55 @@ app.whenReady().then(() => {
     mainWindow.close();
   });
 
+  // ─── Réglages système ────────────────────────────────────────────────────────
+
+  ipcMain.handle('get-system-settings', () => ({
+    closeToTray: store.get('closeToTray', false),
+    openAtLogin: getOpenAtLogin(),
+    support: { tray: true, ...openAtLoginSupport() },
+  }));
+
+  ipcMain.handle('set-system-setting', (event, key, value) => {
+    if (key === 'closeToTray') {
+      store.set('closeToTray', !!value);
+      if (value) createTray(); else destroyTray();
+      return { value: !!value && !!tray };
+    }
+    if (key === 'openAtLogin') {
+      try {
+        return { value: setOpenAtLogin(!!value) };
+      } catch (err) {
+        console.warn("Lancement au démarrage impossible :", err.message);
+        return { value: getOpenAtLogin() };
+      }
+    }
+    return null;
+  });
+
+  // État du lecteur, pour le menu de la zone de notification
+  ipcMain.on('player-state', (event, state) => {
+    if (!state || typeof state !== 'object') return;
+    playerState = {
+      title: String(state.title || ''),
+      artist: String(state.artist || ''),
+      isPlaying: !!state.isPlaying,
+      hasTrack: !!state.hasTrack,
+    };
+    refreshTrayMenu();
+  });
+
   ipcMain.handle('is-maximized', () => {
     return mainWindow.isMaximized();
   });
 
+  if (store.get('closeToTray', false)) createTray();
   createWindow();
+});
+
+app.on('second-instance', showMainWindow);
+
+app.on('before-quit', () => {
+  isQuitting = true;
 });
 
 app.on('window-all-closed', () => {

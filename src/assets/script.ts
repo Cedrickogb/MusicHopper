@@ -117,6 +117,14 @@ export interface AppearanceSettings {
 const APPEARANCE_KEY = 'musichopper.appearance';
 const DEFAULT_APPEARANCE: AppearanceSettings = { background: 'animated', fullscreenHalo: true, reduceMotion: false };
 
+// Réglages du lot « Système »
+export interface SystemSettings {
+  mediaControls: boolean;   // touches multimédia et contrôles de lecture du système
+  closeToTray: boolean;     // fermer la fenêtre garde l'app dans la zone de notification
+  openAtLogin: boolean;     // lancer l'app à l'ouverture de session
+}
+const MEDIA_CONTROLS_KEY = 'musichopper.mediaControls';
+
 /** Reporte les réglages d'apparence sur <html> sous forme de classes, lues par le CSS. */
 export function applyAppearance(settings: AppearanceSettings) {
   if (typeof document === 'undefined') return;
@@ -279,6 +287,15 @@ export const useMusicStore = defineStore("music", {
     // Apparence : style du fond, halo du plein écran, animations
     appearance: readJSON(APPEARANCE_KEY, DEFAULT_APPEARANCE) as AppearanceSettings,
 
+    // Système : contrôles média (local), barre des tâches et démarrage (gérés par Electron)
+    systemSettings: {
+      mediaControls: readSetting(MEDIA_CONTROLS_KEY, 'on') !== 'off',
+      closeToTray: false,
+      openAtLogin: false,
+    } as SystemSettings,
+    // Ce que le système permet : zone de notification, lancement au démarrage (app installée seulement)
+    systemSupport: { tray: true, openAtLogin: false, reason: '' },
+
     // Bibliothèque : surveillance du dossier, et dernier changement à signaler à l'écran
     watchFolder: true,
     libraryNotice: null as null | { added: number; removed: number; at: number },
@@ -385,6 +402,27 @@ export const useMusicStore = defineStore("music", {
 
     toggleSidePanel(panel: 'lyrics' | 'queue') {
       this.sidePanel = this.sidePanel === panel ? null : panel;
+    },
+
+    async loadSystemSettings() {
+      const fromMain = await electronApi()?.getSystemSettings?.().catch(() => null);
+      if (fromMain) {
+        this.systemSettings = { ...this.systemSettings, closeToTray: !!fromMain.closeToTray, openAtLogin: !!fromMain.openAtLogin };
+        this.systemSupport = { ...this.systemSupport, ...fromMain.support };
+      }
+    },
+
+    async setSystemSetting<K extends keyof SystemSettings>(key: K, value: SystemSettings[K]) {
+      this.systemSettings = { ...this.systemSettings, [key]: value };
+      if (key === 'mediaControls') {
+        writeSetting(MEDIA_CONTROLS_KEY, value ? 'on' : 'off');
+        return;
+      }
+      const result = await electronApi()?.setSystemSetting?.(key, value).catch(() => null);
+      // Electron renvoie la valeur réellement appliquée (ex. démarrage refusé par le système)
+      if (result && typeof result.value === 'boolean') {
+        this.systemSettings = { ...this.systemSettings, [key]: result.value };
+      }
     },
 
     setAppearance<K extends keyof AppearanceSettings>(key: K, value: AppearanceSettings[K]) {

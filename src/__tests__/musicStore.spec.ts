@@ -277,3 +277,32 @@ describe('apparence', () => {
     expect([root.contains('bg-plain'), root.contains('bg-static')]).toEqual([false, true])
   })
 })
+
+describe('système', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    setActivePinia(createPinia())
+  })
+
+  it('mémorise les contrôles média localement', async () => {
+    ;(window as any).electron = { setSystemSetting: vi.fn() }
+    const store = useMusicStore()
+    await store.setSystemSetting('mediaControls', false)
+    expect(localStorage.getItem('musichopper.mediaControls')).toBe('off')
+    expect((window as any).electron.setSystemSetting).not.toHaveBeenCalled()
+  })
+
+  it("garde la valeur réellement appliquée par Electron", async () => {
+    ;(window as any).electron = {
+      setSystemSetting: vi.fn().mockResolvedValue({ value: false }),
+      getSystemSettings: vi.fn().mockResolvedValue({ closeToTray: true, openAtLogin: false, support: { tray: true, openAtLogin: false, reason: 'dev' } }),
+    }
+    const store = useMusicStore()
+    await store.loadSystemSettings()
+    expect(store.systemSettings.closeToTray).toBe(true)
+    expect(store.systemSupport.reason).toBe('dev')
+    await store.setSystemSetting('openAtLogin', true)
+    expect((window as any).electron.setSystemSetting).toHaveBeenCalledWith('openAtLogin', true)
+    expect(store.systemSettings.openAtLogin).toBe(false)
+  })
+})

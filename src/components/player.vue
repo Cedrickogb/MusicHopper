@@ -198,6 +198,7 @@
 
 <script setup>
 import { onMounted, ref, shallowRef, watch, computed } from 'vue';
+import { useMediaSession } from '@/composables/useMediaSession';
 import { Howl, Howler } from 'howler';
 import { parseBlob } from "music-metadata-browser";
 import ColorThief from "colorthief"
@@ -493,6 +494,40 @@ const prevTrack = () => {
   musicStore.prevTrack();
 };
 
+// Se placer à un moment du morceau (contrôles du système)
+const seekTo = (time) => {
+  if (!sound.value) return;
+  resumeSeek = null;
+  sound.value.seek(time);
+  musicStore.updatePlaybackState({ currentTime: time, progress: time });
+  mediaSession?.updateState();
+};
+
+// Touches multimédia, widget de lecture du bureau, casque Bluetooth
+const mediaSession = useMediaSession({
+  play: () => { if (sound.value && !sound.value.playing()) play(); },
+  pause: () => { if (sound.value?.playing()) togglePlay(); },
+  next: () => nextTrack(),
+  previous: () => prevTrack(),
+  seekTo,
+});
+
+// Commandes du menu de la zone de notification
+const stopTrayListener = window.electron?.onTrayCommand?.((command) => {
+  if (command === 'toggle') togglePlay();
+  else if (command === 'next') nextTrack();
+  else if (command === 'previous') prevTrack();
+});
+
+// Le menu de la zone de notification affiche le morceau en cours et « Lecture » ou « Pause »
+watch(
+  () => [musicStore.activeTrack?.title, musicStore.activeTrack?.artist, musicStore.playbackState.isPlaying],
+  ([title, artist, isPlaying]) => {
+    window.electron?.sendPlayerState?.({ title: title || '', artist: artist || '', isPlaying: !!isPlaying, hasTrack: !!musicStore.activeTrack?.src });
+  },
+  { immediate: true }
+);
+
 const toggleShuffle = () => {
   musicStore.toggleShuffle();
 };
@@ -514,6 +549,7 @@ const seek = (event) => {
     currentTime: newTime, 
     progress: newTime 
   });
+  mediaSession?.updateState();
 };
 
 // Mettre à jour la progression
@@ -658,6 +694,7 @@ import { onUnmounted } from 'vue';
 onUnmounted(() => {
   window.removeEventListener("keydown", handleKeyPress);
   window.removeEventListener("beforeunload", saveSessionNow);
+  stopTrayListener?.();
   stopFadingOut();
   if (sound.value) {
     sound.value.unload();

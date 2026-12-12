@@ -251,6 +251,50 @@
           </div>
         </section>
 
+        <!-- Système -->
+        <section class="flex flex-col gap-2">
+          <h2 class="section-title">Système</h2>
+          <div class="settings-card">
+            <div class="settings-row">
+              <div class="row-label">
+                <p class="row-title">Touches multimédia et contrôles du système</p>
+                <p class="row-desc">Lecture, pause, suivant et précédent depuis le clavier, un casque ou le lecteur du bureau, avec le titre et la pochette du morceau.</p>
+              </div>
+              <button
+                role="switch" :aria-checked="musicStore.systemSettings.mediaControls"
+                :class="['switch', { 'is-on': musicStore.systemSettings.mediaControls }]"
+                @click="musicStore.setSystemSetting('mediaControls', !musicStore.systemSettings.mediaControls)"
+                aria-label="Touches multimédia et contrôles du système"
+              ><span></span></button>
+            </div>
+            <div class="settings-row">
+              <div class="row-label">
+                <p class="row-title">Garder dans la zone de notification</p>
+                <p class="row-desc">Fermer la fenêtre laisse la musique jouer. L'icône près de l'horloge rouvre l'app ou la quitte.</p>
+              </div>
+              <button
+                role="switch" :aria-checked="musicStore.systemSettings.closeToTray"
+                :class="['switch', { 'is-on': musicStore.systemSettings.closeToTray }]"
+                @click="musicStore.setSystemSetting('closeToTray', !musicStore.systemSettings.closeToTray)"
+                aria-label="Garder dans la zone de notification"
+              ><span></span></button>
+            </div>
+            <div class="settings-row">
+              <div class="row-label">
+                <p class="row-title">Lancer à l'ouverture de session</p>
+                <p class="row-desc">{{ openAtLoginDesc }}</p>
+              </div>
+              <button
+                role="switch" :aria-checked="musicStore.systemSettings.openAtLogin"
+                :disabled="!musicStore.systemSupport.openAtLogin"
+                :class="['switch', { 'is-on': musicStore.systemSettings.openAtLogin }]"
+                @click="musicStore.setSystemSetting('openAtLogin', !musicStore.systemSettings.openAtLogin)"
+                aria-label="Lancer à l'ouverture de session"
+              ><span></span></button>
+            </div>
+          </div>
+        </section>
+
         <!-- À propos -->
         <section class="flex flex-col gap-2 pb-4">
           <h2 class="section-title">À propos</h2>
@@ -373,6 +417,15 @@ const rebuild = async () => {
     busy.value = '';
   }
 };
+
+const openAtLoginDesc = computed(() => {
+  if (!musicStore.systemSupport.openAtLogin) {
+    return "Disponible dans l'app installée seulement (pas en mode développement).";
+  }
+  return musicStore.systemSettings.closeToTray
+    ? "MusicHopper démarre discrètement dans la zone de notification."
+    : "MusicHopper s'ouvre quand tu te connectes à ta session.";
+});
 
 const backgroundOptions = [
   { value: 'animated', label: 'Animé', desc: 'Les couleurs de la pochette en cours bougent lentement derrière l\'app.' },
@@ -573,6 +626,7 @@ const playerPositions = [
 }
 .switch.is-on { background: var(--accent); }
 .switch.is-on span { transform: translateX(16px); }
+.switch:disabled { opacity: 0.4; cursor: default; }
 .switch:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 
 .spinner {

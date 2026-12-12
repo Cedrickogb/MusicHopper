@@ -59,6 +59,7 @@
     "files": [
       "electron/main.mjs",
       "electron/preload.cjs",
+      "electron/icons/**/*",
       "dist/**/*",
       "package.json"
     ],

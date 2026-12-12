@@ -34,6 +34,16 @@ contextBridge.exposeInMainWorld("electron", {
     return () => ipcRenderer.removeListener('library-changed', listener);
   },
 
+  // Système : zone de notification, lancement au démarrage
+  getSystemSettings: () => ipcRenderer.invoke('get-system-settings'),
+  setSystemSetting: (key, value) => ipcRenderer.invoke('set-system-setting', key, value),
+  sendPlayerState: (state) => ipcRenderer.send('player-state', state),
+  onTrayCommand: (callback) => {
+    const listener = (event, command) => callback(command);
+    ipcRenderer.on('tray-command', listener);
+    return () => ipcRenderer.removeListener('tray-command', listener);
+  },
+
   // Cache des paroles sur disque
   getCachedLyrics: (key) => ipcRenderer.invoke('get-cached-lyrics', key),
   saveCachedLyrics: (key, data) => ipcRenderer.invoke('save-cached-lyrics', key, data),

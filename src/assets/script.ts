@@ -107,6 +107,26 @@ const DEFAULT_LYRICS_SETTINGS: LyricsSettings = { onlineSearch: true, textSize: 
 const lyricsInflight = new Map<string, Promise<any>>();
 const electronApi = () => (typeof window !== 'undefined' ? (window as any).electron : undefined);
 
+// Réglages du lot « Apparence »
+export type BackgroundStyle = 'animated' | 'static' | 'plain';
+export interface AppearanceSettings {
+  background: BackgroundStyle;  // fond aux couleurs de la pochette, animé ou fixe, ou fond sombre uni
+  fullscreenHalo: boolean;      // halo coloré qui déborde de la pochette en plein écran
+  reduceMotion: boolean;        // coupe les animations décoratives et raccourcit les transitions
+}
+const APPEARANCE_KEY = 'musichopper.appearance';
+const DEFAULT_APPEARANCE: AppearanceSettings = { background: 'animated', fullscreenHalo: true, reduceMotion: false };
+
+/** Reporte les réglages d'apparence sur <html> sous forme de classes, lues par le CSS. */
+export function applyAppearance(settings: AppearanceSettings) {
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement.classList;
+  root.toggle('bg-static', settings.background === 'static');
+  root.toggle('bg-plain', settings.background === 'plain');
+  root.toggle('no-halo', !settings.fullscreenHalo);
+  root.toggle('reduce-motion', settings.reduceMotion);
+}
+
 /** Nom du fichier sans extension, comme le scan du dossier. */
 function fileTitle(src: string): string {
   return (src.split(/[\\/]/).pop() || src).replace(/\.[^.]+$/, '');
@@ -256,6 +276,9 @@ export const useMusicStore = defineStore("music", {
     // Réglages des paroles (recherche en ligne, taille, ouverture en plein écran)
     lyricsSettings: readJSON(LYRICS_SETTINGS_KEY, DEFAULT_LYRICS_SETTINGS) as LyricsSettings,
 
+    // Apparence : style du fond, halo du plein écran, animations
+    appearance: readJSON(APPEARANCE_KEY, DEFAULT_APPEARANCE) as AppearanceSettings,
+
     // Bibliothèque : surveillance du dossier, et dernier changement à signaler à l'écran
     watchFolder: true,
     libraryNotice: null as null | { added: number; removed: number; at: number },
@@ -362,6 +385,12 @@ export const useMusicStore = defineStore("music", {
 
     toggleSidePanel(panel: 'lyrics' | 'queue') {
       this.sidePanel = this.sidePanel === panel ? null : panel;
+    },
+
+    setAppearance<K extends keyof AppearanceSettings>(key: K, value: AppearanceSettings[K]) {
+      this.appearance = { ...this.appearance, [key]: value };
+      writeJSON(APPEARANCE_KEY, this.appearance);
+      applyAppearance(this.appearance);
     },
 
     setPlayerPosition(position: PlayerPosition) {

@@ -672,6 +672,9 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+/* Réglage « Halo du plein écran » coupé */
+:root.no-halo .cover-bleed { display: none; }
+
 .no-drag { -webkit-app-region: no-drag; }
 
 .ctrl-btn {

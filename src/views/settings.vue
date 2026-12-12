@@ -205,6 +205,49 @@
                 </button>
               </div>
             </div>
+            <div class="settings-row settings-row--stack">
+              <div class="row-label">
+                <p class="row-title">Fond de la fenêtre</p>
+                <p class="row-desc">{{ backgroundOptions.find(o => o.value === musicStore.appearance.background)?.desc }}</p>
+              </div>
+              <div class="flex gap-3" role="radiogroup" aria-label="Fond de la fenêtre">
+                <button
+                  v-for="option in backgroundOptions" :key="option.value"
+                  type="button" role="radio"
+                  :aria-checked="musicStore.appearance.background === option.value"
+                  @click="musicStore.setAppearance('background', option.value)"
+                  :class="['position-option', { 'is-selected': musicStore.appearance.background === option.value }]"
+                >
+                  <!-- Aperçu : couleurs de la pochette en cours -->
+                  <span :class="['bg-preview', `bg-preview--${option.value}`]"><span></span><span></span></span>
+                  <span class="text-[13px]">{{ option.label }}</span>
+                </button>
+              </div>
+            </div>
+            <div class="settings-row">
+              <div class="row-label">
+                <p class="row-title">Halo coloré en plein écran</p>
+                <p class="row-desc">Les couleurs de la pochette débordent sur sa droite, en mouvement lent.</p>
+              </div>
+              <button
+                role="switch" :aria-checked="musicStore.appearance.fullscreenHalo"
+                :class="['switch', { 'is-on': musicStore.appearance.fullscreenHalo }]"
+                @click="musicStore.setAppearance('fullscreenHalo', !musicStore.appearance.fullscreenHalo)"
+                aria-label="Halo coloré en plein écran"
+              ><span></span></button>
+            </div>
+            <div class="settings-row">
+              <div class="row-label">
+                <p class="row-title">Réduire les animations</p>
+                <p class="row-desc">Coupe les mouvements du fond, du halo et des paroles, et rend les transitions instantanées. Déjà appliqué si ton système le demande.</p>
+              </div>
+              <button
+                role="switch" :aria-checked="musicStore.appearance.reduceMotion"
+                :class="['switch', { 'is-on': musicStore.appearance.reduceMotion }]"
+                @click="musicStore.setAppearance('reduceMotion', !musicStore.appearance.reduceMotion)"
+                aria-label="Réduire les animations"
+              ><span></span></button>
+            </div>
           </div>
         </section>
 
@@ -330,6 +373,12 @@ const rebuild = async () => {
     busy.value = '';
   }
 };
+
+const backgroundOptions = [
+  { value: 'animated', label: 'Animé', desc: 'Les couleurs de la pochette en cours bougent lentement derrière l\'app.' },
+  { value: 'static', label: 'Fixe', desc: 'Les couleurs de la pochette, sans mouvement. Plus léger pour les petites machines.' },
+  { value: 'plain', label: 'Sobre', desc: 'Un gris très sombre uni. Le plein écran garde les couleurs de la pochette.' },
+];
 
 const textSizes = [
   { value: 's', label: 'Petit', preview: '12px' },
@@ -471,6 +520,36 @@ const playerPositions = [
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
 }
 .segmented button:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+
+.bg-preview {
+  position: relative;
+  display: block;
+  width: 6rem;
+  height: 3.5rem;
+  overflow: hidden;
+  border-radius: 6px;
+  background: rgb(var(--color1, 40, 40, 48));
+}
+.bg-preview span {
+  position: absolute;
+  width: 70%;
+  height: 120%;
+  border-radius: 50%;
+  filter: blur(10px);
+}
+.bg-preview span:first-child { left: -15%; top: -10%; background: rgba(var(--color2, 90, 90, 110), 0.9); }
+.bg-preview span:last-child { right: -20%; top: 10%; background: rgba(var(--color4, 60, 60, 80), 0.9); }
+.bg-preview--animated span:first-child { animation: preview-drift 6s ease-in-out infinite alternate; }
+.bg-preview--animated span:last-child { animation: preview-drift 8s ease-in-out infinite alternate-reverse; }
+.bg-preview--plain { background: #141416; }
+.bg-preview--plain span { display: none; }
+@keyframes preview-drift {
+  from { transform: translate(0, 0); }
+  to { transform: translate(25%, -15%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bg-preview span { animation: none !important; }
+}
 
 .switch {
   position: relative;

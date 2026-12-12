@@ -248,3 +248,34 @@ Aesthetics
   background: #fff;
   padding: 0px 10px;
 } */
+
+/* ─── Réglages d'apparence (classes posées sur <html>) ─────────────────────── */
+
+/* Fond fixe : mêmes couleurs de pochette, sans mouvement (plus léger pour la machine) */
+.bg-static .g1,
+.bg-static .g2,
+.bg-static .g3,
+.bg-static .g4,
+.bg-static .g5 {
+  animation: none !important;
+}
+
+/* Fond sobre : gris très sombre uni dans la fenêtre principale (le plein écran garde ses couleurs) */
+.bg-plain .gradient-bg {
+  background: #141416;
+  animation: none;
+}
+.bg-plain .gradient-bg > :not(:first-child) {
+  display: none;
+}
+
+/* Réduire les animations : coupe les mouvements décoratifs et raccourcit les transitions */
+.reduce-motion *,
+.reduce-motion *::before,
+.reduce-motion *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+

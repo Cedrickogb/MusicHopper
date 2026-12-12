@@ -216,7 +216,8 @@ const scrollToActiveLine = (index) => {
   const container = lyricsContainer.value;
   if (!element || !container) return;
   const target = element.offsetTop - container.clientHeight * 0.3;
-  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reduceMotion = musicStore.appearance.reduceMotion
+    || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   container.scrollTo({ top: Math.max(0, target), behavior: reduceMotion ? 'auto' : 'smooth' });
 };
 

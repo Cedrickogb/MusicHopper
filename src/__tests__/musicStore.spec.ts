@@ -254,3 +254,26 @@ describe('bibliothèque', () => {
     expect(store.tracks.map(t => t.title)).toContain('E')
   })
 })
+
+describe('apparence', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    document.documentElement.className = ''
+    setActivePinia(createPinia())
+  })
+
+  it('mémorise les réglages et les reporte sur <html>', () => {
+    const store = useMusicStore()
+    store.setAppearance('background', 'plain')
+    store.setAppearance('fullscreenHalo', false)
+    store.setAppearance('reduceMotion', true)
+    const root = document.documentElement.classList
+    expect([root.contains('bg-plain'), root.contains('bg-static'), root.contains('no-halo'), root.contains('reduce-motion')])
+      .toEqual([true, false, true, true])
+    expect(JSON.parse(localStorage.getItem('musichopper.appearance')!))
+      .toEqual({ background: 'plain', fullscreenHalo: false, reduceMotion: true })
+
+    store.setAppearance('background', 'static')
+    expect([root.contains('bg-plain'), root.contains('bg-static')]).toEqual([false, true])
+  })
+})

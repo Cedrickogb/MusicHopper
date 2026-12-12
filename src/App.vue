@@ -89,7 +89,7 @@ import { RouterLink, RouterView } from 'vue-router'
 import router from '@/router';
 import SideBar from './components/sideBar.vue';
 import Player from '@/components/player.vue';
-import { useMusicStore } from '@/assets/script';
+import { useMusicStore, applyAppearance } from '@/assets/script';
 import lyricsViewer from './components/lyricsViewer.vue';
 
 import QueuePanel from './components/QueuePanel.vue';
@@ -158,6 +158,7 @@ onUnmounted(() => {
 
 onMounted(async() => {
   musicStore.loadWatchFolderSetting();
+  applyAppearance(musicStore.appearance);
   document.documentElement.style.setProperty('--scrollBar-color', musicStore.mainColor);
   isloading.value = true
   router.push('/')

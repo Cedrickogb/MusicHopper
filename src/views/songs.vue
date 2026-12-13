@@ -308,7 +308,8 @@ const toastMessage = ref('');
 let mainColor = ref("#0891B2");
 
 const musicStore = useMusicStore();
-const tracksList = ref([]);
+// Tri choisi par l'utilisateur (null = ordre de la bibliothèque)
+const sortApplied = ref(false);
 
 // Computed properties
 const isPlaying = computed(() => musicStore.playbackState.isPlaying);
@@ -316,10 +317,19 @@ const progressPercentage = computed(() => musicStore.getProgressPercentage);
 const formattedTime = computed(() => musicStore.getFormattedState);
 
 const displayedTracks = computed(() => {
-  let list = tracksList.value;
+  // Toujours lire la liste du store : elle est remplacée pendant le chargement et par la surveillance du dossier
+  // Nouvelle liste à chaque changement : la liste virtualisée ne se redessine que si elle reçoit
+  // un autre tableau, pas quand un morceau est mis à jour (tags lus, pochette) dans le même.
+  let list = [...musicStore.tracks];
+  if (sortApplied.value) {
+    const key = activeOrder.value === 'artist' ? 'artist' : 'title';
+    const dir = activeSens.value === 'croissant' ? 1 : -1;
+    // Copie triée : trier en place réordonnerait la bibliothèque elle-même
+    list = list.sort((a, b) => dir * (a[key] || '').localeCompare(b[key] || ''));
+  }
   if (showOnlyFavorites.value) {
     const favorites = musicStore.getPlaylistById('favorites');
-    list = favorites ? favorites.tracks : [];
+    list = favorites ? [...favorites.tracks] : [];
   }
   const query = musicStore.searchQuery.trim().toLowerCase();
   if (!query) return list;
@@ -432,20 +442,7 @@ const activeSens = ref("croissant");
 
 const orderSongBy = (option) => {
   if (option) activeOrder.value = option;
-  
-  if (activeOrder.value == "song") {
-    if (activeSens.value == "croissant") {
-      tracksList.value = tracksList.value.sort((a, b) => a.title.localeCompare(b.title));
-    } else {
-      tracksList.value = tracksList.value.sort((a, b) => b.title.localeCompare(a.title));
-    }
-  } else if (activeOrder.value == "artist") {
-    if (activeSens.value == "croissant") {
-      tracksList.value = tracksList.value.sort((a, b) => a.artist.localeCompare(b.artist));
-    } else {
-      tracksList.value = tracksList.value.sort((a, b) => b.artist.localeCompare(a.artist));
-    }
-  }
+  sortApplied.value = true;
   showOrderOptions.value = false;
 };
 
@@ -468,15 +465,13 @@ const handleClickOutside = (event) => {
 
 
 onMounted(async () => {
-  tracksList.value = musicStore.tracks;
   document.addEventListener('click', handleClickOutside);
   document.addEventListener('scroll', closeTrackMenu, true);
   window.addEventListener('resize', closeTrackMenu);
   mainColor.value = musicStore.mainColor;
 });
 watch(() => musicStore.mainColor, (color) => {
-  mainColor = color;
-  console.log("Main color updated:", mainColor);
+  mainColor.value = color;
 });
 
 onUnmounted(() => {

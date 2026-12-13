@@ -9,6 +9,26 @@ import { fileURLToPath, pathToFileURL } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+// ─── Dossier des données ──────────────────────────────────────────────────────
+// Selon les versions, l'app s'est appelée « musicHooper » (nom npm) ou « MusicHopper »
+// (nom du produit) : on garde le dossier qui contient déjà des données, le plus récent
+// s'il y en a deux, pour que playlists, réglages et caches suivent les mises à jour.
+function resolveUserDataDir() {
+  const appData = app.getPath('appData');
+  const candidates = ['MusicHopper', 'musicHooper']
+    .map((name) => path.join(appData, name))
+    .map((dir) => {
+      try {
+        return { dir, mtime: fs.statSync(path.join(dir, 'config.json')).mtimeMs };
+      } catch {
+        return { dir, mtime: -1 };
+      }
+    });
+  const withData = candidates.filter((c) => c.mtime >= 0).sort((a, b) => b.mtime - a.mtime);
+  app.setPath('userData', (withData[0] || candidates[0]).dir);
+}
+resolveUserDataDir();
+
 const store = new Store();
 
 let mainWindow;
@@ -271,32 +291,6 @@ function scheduleLyricsCacheSave() {
   }, 1000);
 }
 
-// ─── Débug Icônes ──────────────────────────────────────────────────────────────
-function debugIconPaths() {
-  const isDev = !app.isPackaged;
-  console.log('\n=== DEBUG ICÔNES ===');
-  console.log('Mode développement:', isDev);
-  console.log('__dirname:', __dirname);
-  console.log('app.getAppPath():', app.getAppPath());
-  console.log('process.resourcesPath:', process.resourcesPath);
-
-  const possiblePaths = [
-    path.join(__dirname, 'assets', 'musicHopper.png'),
-    path.join(__dirname, '..', 'assets', 'musicHopper.png'),
-    path.join(process.resourcesPath, 'assets', 'musicHopper.png'),
-    path.join(app.getAppPath(), 'assets', 'musicHopper.png'),
-    path.join(__dirname, 'assets', 'icons', 'icon.png'),
-    path.join(__dirname, 'assets', 'musicHopper.ico')
-  ];
-
-  console.log('\nTEST DES CHEMINS D\'ICÔNES:');
-  possiblePaths.forEach(iconPath => {
-    const exists = fs.existsSync(iconPath);
-    console.log(`${exists ? '✅' : '❌'} ${iconPath}`);
-  });
-  console.log('===================\n');
-}
-
 // ─── Création de la fenêtre ────────────────────────────────────────────────────
 // ─── Zone de notification, fermeture et démarrage ─────────────────────────────
 const APP_ICON_PATH = path.join(__dirname, 'icons', 'musicHopper.png');
@@ -394,29 +388,8 @@ function setOpenAtLogin(enabled) {
 }
 
 function createWindow() {
-  debugIconPaths();
   const isDev = !app.isPackaged;
-  let iconPath = fs.existsSync(APP_ICON_PATH) ? APP_ICON_PATH : undefined;
-
-  console.log('Tentative de chargement de l\'icône:', iconPath);
-  console.log('Fichier existe:', fs.existsSync(iconPath));
-
-  const alternativeIconPaths = [
-    path.join(__dirname, '..', 'assets', 'musicHopper.png'),
-    path.join(__dirname, 'assets', 'icon.png'),
-    path.join(__dirname, 'build', 'musicHopper.ico'),
-    path.join(app.getAppPath(), 'assets', 'musicHopper.png')
-  ];
-
-  if (!fs.existsSync(iconPath)) {
-    for (const altPath of alternativeIconPaths) {
-      console.log('Test du chemin alternatif:', altPath, '- Existe:', fs.existsSync(altPath));
-      if (fs.existsSync(altPath)) {
-        iconPath = altPath;
-        break;
-      }
-    }
-  }
+  const iconPath = fs.existsSync(APP_ICON_PATH) ? APP_ICON_PATH : undefined;
 
   mainWindow = new BrowserWindow({
     frame: false,
@@ -454,8 +427,6 @@ function createWindow() {
     }
   });
 
-  console.log("isDev:", isDev);
-  console.log("__dirname:", __dirname);
 
   if (isDev) {
     mainWindow.loadURL('http://localhost:5173');

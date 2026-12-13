@@ -151,7 +151,45 @@
                   {{ lyricsCount === null ? '…' : lyricsCount === 0 ? 'Aucune pour l\'instant.' : lyricsCount > 1 ? `${lyricsCount} morceaux, disponibles hors ligne.` : '1 morceau, disponible hors ligne.' }}
                 </p>
               </div>
-              <button class="btn btn--quiet" :disabled="!lyricsCount" @click="clearLyrics">Effacer</button>
+              <div ref="lyricsListAnchor" class="relative flex shrink-0 items-center gap-2">
+                <button
+                  class="btn btn--quiet" :disabled="!lyricsCount" @click="toggleLyricsList"
+                  :aria-expanded="showLyricsList" aria-controls="saved-lyrics-card"
+                >{{ showLyricsList ? 'Masquer' : 'Voir' }}</button>
+                <button class="btn btn--quiet" :disabled="!lyricsCount" @click="clearLyrics">Effacer</button>
+
+                <!-- Carte au-dessus des boutons : les morceaux dont les paroles sont enregistrées -->
+                <!-- Affichée par-dessus la page : la carte des réglages couperait son contenu -->
+                <Teleport to="body">
+                <Transition name="pop">
+                  <div
+                    v-if="showLyricsList" id="saved-lyrics-card" ref="lyricsCard" class="lyrics-card"
+                    :style="[lyricsCardStyle, { '--accent': musicStore.mainColor }]" role="dialog" aria-label="Paroles enregistrées"
+                  >
+                    <div class="lyrics-card__head">
+                      <p class="row-title">Paroles enregistrées</p>
+                      <span class="row-desc !mt-0">{{ savedLyrics.length }}</span>
+                    </div>
+                    <p v-if="savedLyricsLoading" class="lyrics-card__empty">Chargement…</p>
+                    <ul v-else class="lyrics-card__list">
+                      <li v-for="entry in savedLyrics" :key="entry.key" class="lyrics-card__item">
+                        <img v-if="entry.cover" :src="entry.cover" alt="" class="lyrics-card__cover" />
+                        <span v-else class="lyrics-card__cover lyrics-card__cover--empty" aria-hidden="true">♪</span>
+                        <span class="min-w-0 flex-1">
+                          <span class="block truncate text-[13px]">{{ entry.title }}</span>
+                          <span class="block truncate text-[11px] text-white/50">
+                            {{ entry.inLibrary ? entry.artist : 'Plus dans la bibliothèque' }}
+                          </span>
+                        </span>
+                        <span :class="['lyrics-card__badge', { 'is-synced': entry.isSynced }]">
+                          {{ entry.isSynced ? 'Synchronisées' : 'Texte' }}
+                        </span>
+                      </li>
+                    </ul>
+                  </div>
+                </Transition>
+                </Teleport>
+              </div>
             </div>
           </div>
         </section>
@@ -324,7 +362,7 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import router from '@/router';
 import { useMusicStore } from '@/assets/script';
 import { groupByAlbum, groupByArtist, formatLongDuration, totalDuration } from '@/utils/library';
@@ -445,7 +483,52 @@ musicStore.getLyricsCacheCount().then((n) => { lyricsCount.value = n; });
 const clearLyrics = async () => {
   await musicStore.clearLyricsCache();
   lyricsCount.value = await musicStore.getLyricsCacheCount();
+  showLyricsList.value = false;
+  savedLyrics.value = [];
 };
+
+// Liste des paroles enregistrées, affichée dans une carte au-dessus du bouton « Voir »
+const showLyricsList = ref(false);
+const savedLyrics = ref([]);
+const savedLyricsLoading = ref(false);
+const lyricsListAnchor = ref(null);
+const lyricsCard = ref(null);
+const lyricsCardStyle = ref({});
+const toggleLyricsList = async () => {
+  showLyricsList.value = !showLyricsList.value;
+  if (!showLyricsList.value) return;
+  // Au-dessus des boutons, alignée sur leur bord droit
+  const rect = lyricsListAnchor.value.getBoundingClientRect();
+  lyricsCardStyle.value = {
+    right: `${Math.max(8, window.innerWidth - rect.right)}px`,
+    bottom: `${window.innerHeight - rect.top + 8}px`,
+    maxHeight: `${Math.max(160, rect.top - 16)}px`,
+  };
+  savedLyricsLoading.value = true;
+  savedLyrics.value = await musicStore.getLyricsCacheEntries();
+  savedLyricsLoading.value = false;
+};
+const closeLyricsListOutside = (event) => {
+  if (!showLyricsList.value) return;
+  if (lyricsListAnchor.value?.contains(event.target) || lyricsCard.value?.contains(event.target)) return;
+  showLyricsList.value = false;
+};
+const closeLyricsList = () => { showLyricsList.value = false; };
+const closeLyricsListOnEscape = (event) => {
+  if (event.key === 'Escape') showLyricsList.value = false;
+};
+onMounted(() => {
+  document.addEventListener('click', closeLyricsListOutside);
+  document.addEventListener('keydown', closeLyricsListOnEscape);
+  document.addEventListener('scroll', closeLyricsList, true);
+  window.addEventListener('resize', closeLyricsList);
+});
+onUnmounted(() => {
+  document.removeEventListener('click', closeLyricsListOutside);
+  document.removeEventListener('keydown', closeLyricsListOnEscape);
+  document.removeEventListener('scroll', closeLyricsList, true);
+  window.removeEventListener('resize', closeLyricsList);
+});
 
 const crossfadeLabel = computed(() => {
   const s = Number(musicStore.playbackSettings.crossfade) || 0;
@@ -504,6 +587,35 @@ const playerPositions = [
 .btn--quiet { background: rgba(255, 255, 255, 0.1); }
 .btn:disabled { opacity: 0.4; cursor: default; filter: none; }
 .btn:hover { filter: brightness(1.12); }
+
+/* Carte des paroles enregistrées, ouverte au-dessus des boutons */
+.lyrics-card {
+  position: fixed;
+  z-index: 1150;
+  display: flex;
+  flex-direction: column;
+  color: #fff;
+  width: min(22rem, 80vw);
+  padding: 0.5rem;
+  border-radius: 12px;
+  background: rgba(24, 24, 27, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(12px);
+  transform-origin: bottom right;
+}
+.lyrics-card__head { display: flex; align-items: baseline; justify-content: space-between; padding: 0.25rem 0.5rem 0.5rem; }
+.lyrics-card__list { max-height: 16rem; min-height: 0; overflow-y: auto; }
+.lyrics-card__empty { padding: 0.75rem 0.5rem; font-size: 12px; color: rgba(255, 255, 255, 0.5); }
+.lyrics-card__item { display: flex; align-items: center; gap: 0.625rem; padding: 0.375rem 0.5rem; border-radius: 8px; }
+.lyrics-card__item:hover { background: rgba(255, 255, 255, 0.06); }
+.lyrics-card__cover { width: 32px; height: 32px; flex-shrink: 0; border-radius: 5px; object-fit: cover; }
+.lyrics-card__cover--empty { display: grid; place-items: center; background: rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.4); font-size: 13px; }
+.lyrics-card__badge { flex-shrink: 0; padding: 2px 7px; border-radius: 999px; font-size: 10px; background: rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.6); }
+.lyrics-card__badge.is-synced { background: color-mix(in srgb, var(--accent) 22%, transparent); color: #fff; }
+
+.pop-enter-active, .pop-leave-active { transition: opacity 0.16s ease, transform 0.16s ease; }
+.pop-enter-from, .pop-leave-to { opacity: 0; transform: translateY(4px) scale(0.97); }
 
 .swatch {
   position: relative;

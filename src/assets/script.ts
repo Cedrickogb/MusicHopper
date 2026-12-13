@@ -779,6 +779,35 @@ export const useMusicStore = defineStore("music", {
       return info?.count ?? 0;
     },
 
+    /**
+     * Paroles enregistrées sur le disque, reliées aux morceaux de la bibliothèque
+     * (même clé « artiste-titre » que la recherche). Une entrée sans morceau
+     * correspondant (fichier supprimé ou renommé) garde sa clé comme titre.
+     */
+    async getLyricsCacheEntries(): Promise<Array<{ key: string; title: string; artist: string; cover: string | null; isSynced: boolean; inLibrary: boolean }>> {
+      const info = await electronApi()?.getLyricsCacheInfo?.();
+      const entries: Array<{ key: string; isSynced: boolean }> = info?.entries ?? [];
+      const byKey = new Map<string, Track>();
+      for (const t of this.tracks) {
+        if (!t.artist) continue;
+        const k = `${t.artist.toLowerCase().trim()}-${(t.title || '').toLowerCase().trim()}`;
+        if (!byKey.has(k)) byKey.set(k, t);
+      }
+      return entries
+        .map(({ key, isSynced }) => {
+          const track = byKey.get(key);
+          return {
+            key,
+            title: track?.title ?? key,
+            artist: track?.artist ?? '',
+            cover: typeof track?.cover === 'string' && track.cover.startsWith('data:') ? track.cover : null,
+            isSynced,
+            inLibrary: Boolean(track),
+          };
+        })
+        .sort((a, b) => Number(b.inLibrary) - Number(a.inLibrary) || a.title.localeCompare(b.title));
+    },
+
     async clearLyricsCache() {
       this.lyricsCache = {};
       await electronApi()?.clearLyricsCache?.();

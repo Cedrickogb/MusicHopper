@@ -412,3 +412,33 @@ describe('reprise au lancement et infos des morceaux', () => {
     expect(store.currentLyrics?.lyrics).toBe('la la')
   })
 })
+
+describe('liste des paroles enregistrées', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    setActivePinia(createPinia())
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+  })
+
+  it('relie chaque entrée à son morceau et place les orphelines à la fin', async () => {
+    mockElectron()
+    ;(window as any).electron.getLyricsCacheInfo = vi.fn().mockResolvedValue({
+      count: 2,
+      entries: [
+        { key: 'ancien artiste-supprimé', isSynced: false, source: 'Lrclib.net' },
+        { key: 'artiste b-titre b', isSynced: true, source: 'Lrclib.net (Sync)' },
+      ],
+    })
+    const store = useMusicStore()
+    store.tracks = [
+      { id: 'a', src: 'a', title: 'Titre A', artist: 'Artiste A', album: '', year: 0, track: '1' },
+      { id: 'b', src: 'b', title: 'Titre B', artist: 'Artiste B', album: '', year: 0, track: '2', cover: 'data:image/jpeg;base64,xx' },
+    ] as any
+
+    const entries = await store.getLyricsCacheEntries()
+
+    expect(entries.map(e => e.title)).toEqual(['Titre B', 'ancien artiste-supprimé'])
+    expect(entries[0]).toMatchObject({ artist: 'Artiste B', isSynced: true, inLibrary: true, cover: 'data:image/jpeg;base64,xx' })
+    expect(entries[1]).toMatchObject({ inLibrary: false, isSynced: false, cover: null })
+  })
+})

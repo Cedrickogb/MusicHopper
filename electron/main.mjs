@@ -622,7 +622,15 @@ app.whenReady().then(() => {
     return { success: true };
   });
 
-  ipcMain.handle('get-lyrics-cache-info', () => ({ count: Object.keys(lyricsCache).length }));
+  // Nombre de paroles enregistrées et, pour chacune, sa clé et son type (sans le texte)
+  ipcMain.handle('get-lyrics-cache-info', () => ({
+    count: Object.keys(lyricsCache).length,
+    entries: Object.entries(lyricsCache).map(([key, data]) => ({
+      key,
+      isSynced: Boolean(data?.isSynced),
+      source: typeof data?.source === 'string' ? data.source : '',
+    })),
+  }));
 
   ipcMain.handle('clear-lyrics-cache', () => {
     lyricsCache = {};

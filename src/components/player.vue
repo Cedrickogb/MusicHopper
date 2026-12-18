@@ -46,12 +46,30 @@
 
         <div class="relative flex flex-1 min-w-0 items-center" :class="layout === 'top' ? 'justify-center px-12 pb-1' : 'px-3'">
           <span v-if="layout === 'top'" class="lcd-time left-2">{{ currentTime }}</span>
-          <div class="min-w-0 leading-tight" :class="{ 'text-center': layout === 'top' }">
-            <template v-if="hasTrack">
-              <p class="truncate text-[13px] font-medium">{{ currentTrack.title }}</p>
-              <p class="truncate text-[11px] text-white/60">{{ currentTrack.artist }}<template v-if="currentTrack.album"> — {{ currentTrack.album }}</template></p>
-            </template>
-            <p v-else class="text-[12px] text-white/50">Choisissez un morceau</p>
+          <div class="min-w-0 flex-1 leading-tight" :class="{ 'text-center': layout === 'top' }">
+            <div class="flex items-center gap-2" :class="layout === 'top' ? 'justify-center' : 'justify-between'">
+              <div class="min-w-0">
+                <template v-if="hasTrack">
+                  <p class="truncate text-[13px] font-medium">{{ currentTrack.title }}</p>
+                  <p class="truncate text-[11px] text-white/60">{{ currentTrack.artist }}<template v-if="currentTrack.album"> — {{ currentTrack.album }}</template></p>
+                </template>
+                <p v-else class="text-[12px] text-white/50">Choisissez un morceau</p>
+              </div>
+
+              <button
+                v-if="hasTrack"
+                @click.stop="toggleFavorite(currentTrack)"
+                class="flex-none rounded p-1 hover:bg-white/10"
+                :aria-label="isTrackFavorite(currentTrack.id) ? 'Retirer des favoris' : 'Ajouter aux favoris'"
+              >
+                <svg v-if="isTrackFavorite(currentTrack.id)" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="w-4 h-4">
+                  <path d="m11.645 20.91-.007-.003-.022-.012a15.247 15.247 0 0 1-.383-.218 25.18 25.18 0 0 1-4.244-3.17C4.688 15.36 2.25 12.174 2.25 8.25 2.25 5.322 4.714 3 7.688 3A5.5 5.5 0 0 1 12 5.052 5.5 5.5 0 0 1 16.313 3c2.973 0 5.437 2.322 5.437 5.25 0 3.925-2.438 7.111-4.739 9.256a25.175 25.175 0 0 1-4.244 3.17 15.247 15.247 0 0 1-.383.219l-.022.012-.007.004-.003.001a.752.752 0 0 1-.704 0l-.003-.001Z" />
+                </svg>
+                <svg v-else xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-4 h-4 text-white/60">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M21 8.25c0-2.485-2.099-4.5-4.688-4.5-1.935 0-3.597 1.126-4.312 2.733-.715-1.607-2.377-2.733-4.313-2.733C5.1 3.75 3 5.765 3 8.25c0 7.22 9 12 9 12s9-4.78 9-12Z" />
+                </svg>
+              </button>
+            </div>
           </div>
           <span v-if="layout === 'top'" class="lcd-time right-2">-{{ remainingTime }}</span>
         </div>
@@ -131,11 +149,24 @@
 
             <!-- Carte de contrôle : titre toujours visible, commandes au survol -->
             <div class="fs-card absolute bottom-[10%] left-1/2 -translate-x-1/2 flex min-w-64 flex-col rounded-xl border border-white/20 bg-black/30 p-2 backdrop-blur-sm" :style="accentStyle" tabindex="-1">
-              <div class="flex w-full items-start justify-between p-1">
+              <div class="flex w-full items-center justify-between p-1">
                 <div class="flex min-w-0 flex-col">
                   <p class="truncate text-[0.85em] font-semibold">{{ currentTrack.title }}</p>
                   <p class="truncate text-[0.76em] text-white/80">{{ currentTrack.artist }}</p>
                 </div>
+
+                <button
+                  @click.stop="toggleFavorite(currentTrack)"
+                  class="flex-none rounded p-1 hover:bg-white/10"
+                  :aria-label="isTrackFavorite(currentTrack.id) ? 'Retirer des favoris' : 'Ajouter aux favoris'"
+                >
+                  <svg v-if="isTrackFavorite(currentTrack.id)" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="w-4 h-4">
+                    <path d="m11.645 20.91-.007-.003-.022-.012a15.247 15.247 0 0 1-.383-.218 25.18 25.18 0 0 1-4.244-3.17C4.688 15.36 2.25 12.174 2.25 8.25 2.25 5.322 4.714 3 7.688 3A5.5 5.5 0 0 1 12 5.052 5.5 5.5 0 0 1 16.313 3c2.973 0 5.437 2.322 5.437 5.25 0 3.925-2.438 7.111-4.739 9.256a25.175 25.175 0 0 1-4.244 3.17 15.247 15.247 0 0 1-.383.219l-.022.012-.007.004-.003.001a.752.752 0 0 1-.704 0l-.003-.001Z" />
+                  </svg>
+                  <svg v-else xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-4 h-4 text-white/60">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M21 8.25c0-2.485-2.099-4.5-4.688-4.5-1.935 0-3.597 1.126-4.312 2.733-.715-1.607-2.377-2.733-4.313-2.733C5.1 3.75 3 5.765 3 8.25c0 7.22 9 12 9 12s9-4.78 9-12Z" />
+                  </svg>
+                </button>
               </div>
 
               <div class="fs-reveal">
@@ -647,6 +678,15 @@ const handleKeyPress = (event) => {
     event.preventDefault();
     togglePlay();
   }
+};
+
+const isTrackFavorite = (trackId) => musicStore.isTrackFavorite(trackId);
+const toggleFavorite = (track) => {
+  if (!track?.id) return;
+  musicStore.toggleFavorite(track.id);
+  musicStore.notify(isTrackFavorite(track.id)
+    ? `« ${track.title} » ajouté aux favoris`
+    : `« ${track.title} » retiré des favoris`);
 };
 
 // Lifecycle hooks

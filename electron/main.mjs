@@ -71,20 +71,52 @@ const AUDIO_MIME_TYPES = {
   '.aac': 'audio/aac'
 };
 
-/** Vrai si filePath est un fichier audio situé dans le dossier musique enregistré. */
+/**
+ * Dossiers de musique enregistrés. Reprend l'ancien réglage à un seul dossier
+ * (« musicFolder ») tant que la liste n'a jamais été enregistrée.
+ */
+function getMusicFolders() {
+  const list = store.get("musicFolders");
+  if (Array.isArray(list)) return list.filter(f => typeof f === 'string' && f);
+  const single = store.get("musicFolder");
+  return single ? [single] : [];
+}
+
+function setMusicFolders(folders) {
+  store.set("musicFolders", folders);
+  // Gardé pour qu'une ancienne version retrouve au moins le premier dossier
+  store.set("musicFolder", folders[0] || '');
+}
+
+function realOrResolved(p) {
+  try { return fs.realpathSync(p); } catch { return path.resolve(p); }
+}
+
+/** Vrai si child est parent lui-même ou un de ses sous-dossiers. */
+function isSameOrInside(child, parent) {
+  const relative = path.relative(realOrResolved(parent), realOrResolved(child));
+  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+}
+
+/** Vrai si filePath est un fichier audio situé dans un des dossiers de musique. */
 function isAllowedMediaPath(filePath) {
-  const folder = store.get("musicFolder");
-  if (!folder || typeof filePath !== 'string') return false;
+  if (typeof filePath !== 'string') return false;
   if (!AUDIO_MIME_TYPES[path.extname(filePath).toLowerCase()]) return false;
+  let realFile;
   try {
     // realpath : neutralise les « .. » et les liens symboliques
-    const realFolder = fs.realpathSync(folder);
-    const realFile = fs.realpathSync(filePath);
-    const relative = path.relative(realFolder, realFile);
-    return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
+    realFile = fs.realpathSync(filePath);
   } catch {
     return false;
   }
+  return getMusicFolders().some(folder => {
+    try {
+      const relative = path.relative(fs.realpathSync(folder), realFile);
+      return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
+    } catch {
+      return false;
+    }
+  });
 }
 
 /** Sert un fichier audio en gérant les requêtes Range (nécessaires pour avancer dans la piste). */
@@ -177,8 +209,32 @@ function scanAudioFiles(rootFolder) {
 
 // ─── Surveillance du dossier de musique ───────────────────────────────────────
 // Le renderer reçoit « library-changed » avec les fichiers ajoutés et retirés.
-let folderWatcher = null;
+let folderWatchers = [];
 let watchTimer = null;
+/**
+ * Analyse tous les dossiers. Un dossier introuvable (disque débranché…) est
+ * ignoré et signalé dans missing ; les doublons ne sont comptés qu'une fois.
+ */
+function scanMusicFolders(folders = getMusicFolders()) {
+  const files = [];
+  const seen = new Set();
+  const missing = [];
+  for (const folder of folders) {
+    let found;
+    try {
+      found = scanAudioFiles(folder);
+    } catch (err) {
+      console.warn(`Dossier de musique introuvable (${err.code}) :`, folder);
+      missing.push(folder);
+      continue;
+    }
+    for (const file of found) {
+      if (!seen.has(file.src)) { seen.add(file.src); files.push(file); }
+    }
+  }
+  return { files, missing };
+}
+
 let lastScanSrcs = new Set();
 
 /** Compare un nouveau scan au précédent et mémorise le nouveau. */
@@ -196,36 +252,42 @@ function rememberScan(files) {
 
 function stopWatchingFolder() {
   clearTimeout(watchTimer);
-  folderWatcher?.close();
-  folderWatcher = null;
+  for (const watcher of folderWatchers) watcher.close();
+  folderWatchers = [];
+}
+
+function onFolderEvent() {
+  // Une copie de fichiers produit des dizaines d'événements : on attend que ça se calme
+  clearTimeout(watchTimer);
+  watchTimer = setTimeout(() => {
+    try {
+      const { files, missing } = scanMusicFolders();
+      const changes = { ...diffScan(files), missing };
+      if (changes.added.length || changes.removed.length || missing.length) {
+        console.log(`📂 Dossiers modifiés : +${changes.added.length} / -${changes.removed.length}`);
+        mainWindow?.webContents.send('library-changed', changes);
+      }
+    } catch (err) {
+      console.warn("Analyse des dossiers impossible :", err.message);
+    }
+  }, 1500);
 }
 
 function startWatchingFolder() {
   stopWatchingFolder();
-  const folder = store.get("musicFolder");
-  if (!folder || store.get("watchFolder", true) === false) return;
-  try {
-    folderWatcher = fs.watch(folder, { recursive: true }, () => {
-      // Une copie de fichiers produit des dizaines d'événements : on attend que ça se calme
-      clearTimeout(watchTimer);
-      watchTimer = setTimeout(() => {
-        try {
-          const changes = diffScan(scanAudioFiles(folder));
-          if (changes.added.length || changes.removed.length) {
-            console.log(`📂 Dossier modifié : +${changes.added.length} / -${changes.removed.length}`);
-            mainWindow?.webContents.send('library-changed', changes);
-          }
-        } catch (err) {
-          console.warn("Analyse du dossier impossible :", err.message);
-        }
-      }, 1500);
-    });
-    folderWatcher.on('error', (err) => {
-      console.warn("Surveillance du dossier interrompue :", err.message);
-      stopWatchingFolder();
-    });
-  } catch (err) {
-    console.warn("Impossible de surveiller le dossier :", err.message);
+  if (store.get("watchFolder", true) === false) return;
+  for (const folder of getMusicFolders()) {
+    try {
+      const watcher = fs.watch(folder, { recursive: true }, onFolderEvent);
+      watcher.on('error', (err) => {
+        console.warn(`Surveillance interrompue (${folder}) :`, err.message);
+        watcher.close();
+        folderWatchers = folderWatchers.filter(w => w !== watcher);
+      });
+      folderWatchers.push(watcher);
+    } catch (err) {
+      console.warn(`Impossible de surveiller ${folder} :`, err.message);
+    }
   }
 }
 
@@ -500,7 +562,7 @@ app.whenReady().then(() => {
       // Retourner uniquement les infos légères (pas de lecture de fichier)
       const files = scanAudioFiles(folderPath);
 
-      store.set("musicFolder", folderPath);
+      setMusicFolders([folderPath]);
       rememberScan(files);
       startWatchingFolder();
       return files;
@@ -514,16 +576,17 @@ app.whenReady().then(() => {
 
   ipcMain.handle("validate-folder", async () => {
     try {
-      const folder = store.get("musicFolder");
-      if (!folder) return { valid: false, reason: "missing" };
+      const folders = getMusicFolders();
+      if (!folders.length) return { valid: false, reason: "missing" };
 
       // Retourner uniquement les infos légères (titre + src) — PAS le contenu des fichiers
-      const musics = scanAudioFiles(folder);
+      const { files: musics, missing } = scanMusicFolders(folders);
+      if (missing.length === folders.length) return { valid: false, reason: "missing" };
       if (musics.length === 0) return { valid: false, reason: "no-music" };
 
       rememberScan(musics);
       startWatchingFolder();
-      return { valid: true, path: folder, musics };
+      return { valid: true, path: folders[0], folders, missing, musics };
     } catch (error) {
       if (error.code === 'ENOENT') return { valid: false, reason: "missing" };
       console.error("Erreur lors de la validation du dossier:", error);
@@ -582,13 +645,49 @@ app.whenReady().then(() => {
   // ─── Bibliothèque : réanalyse, surveillance, cache des métadonnées ───────────
 
   ipcMain.handle('rescan-folder', () => {
-    const folder = store.get("musicFolder");
-    if (!folder) return { added: [], removed: [], total: 0 };
-    try {
-      return diffScan(scanAudioFiles(folder));
-    } catch (err) {
-      return { added: [], removed: [], total: 0, error: err.code === 'ENOENT' ? 'missing' : 'error' };
-    }
+    const folders = getMusicFolders();
+    if (!folders.length) return { added: [], removed: [], total: 0 };
+    const { files, missing } = scanMusicFolders(folders);
+    if (missing.length === folders.length) return { added: [], removed: [], total: 0, missing, error: 'missing' };
+    const changes = { ...diffScan(files), missing };
+    // Un dossier revenu (disque rebranché) est de nouveau surveillé
+    startWatchingFolder();
+    return changes;
+  });
+
+  // ─── Plusieurs dossiers de musique ───────────────────────────────────────────
+
+  ipcMain.handle('get-music-folders', () => getMusicFolders());
+
+  /** Ajoute un dossier choisi par l'utilisateur et renvoie les morceaux en plus. */
+  ipcMain.handle('add-music-folder', async () => {
+    const result = await dialog.showOpenDialog(mainWindow, { properties: ["openDirectory"] });
+    if (result.canceled) return null;
+    const folder = result.filePaths[0];
+    const folders = getMusicFolders();
+
+    const parent = folders.find(f => isSameOrInside(folder, f));
+    if (parent) return { folders, error: 'included', folder, parent };
+
+    // Un dossier parent remplace ses sous-dossiers déjà enregistrés
+    const next = [...folders.filter(f => !isSameOrInside(f, folder)), folder];
+    setMusicFolders(next);
+    const { files, missing } = scanMusicFolders(next);
+    const changes = { ...diffScan(files), missing };
+    startWatchingFolder();
+    return { folders: next, folder, replaced: folders.length + 1 - next.length, changes };
+  });
+
+  /** Retire un dossier : ses morceaux quittent la bibliothèque (les fichiers restent). */
+  ipcMain.handle('remove-music-folder', (event, folder) => {
+    const folders = getMusicFolders();
+    if (!folders.includes(folder) || folders.length === 1) return { folders, error: 'last' };
+    const next = folders.filter(f => f !== folder);
+    setMusicFolders(next);
+    const { files, missing } = scanMusicFolders(next);
+    const changes = { ...diffScan(files), missing };
+    startWatchingFolder();
+    return { folders: next, changes };
   });
 
   ipcMain.handle('get-watch-folder', () => store.get("watchFolder", true) !== false);

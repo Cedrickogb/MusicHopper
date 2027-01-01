@@ -8,12 +8,30 @@
         <section class="flex flex-col gap-2">
           <h2 class="section-title">Bibliothèque</h2>
           <div class="settings-card">
-            <div class="settings-row">
-              <div class="row-label">
-                <p class="row-title">Dossier de musique</p>
-                <p class="row-desc font-mono truncate" :title="musicStore.musicFolder">{{ musicStore.musicFolder || 'Aucun dossier choisi' }}</p>
+            <div class="settings-row settings-row--stack">
+              <div class="flex w-full items-start justify-between gap-4">
+                <div class="row-label">
+                  <p class="row-title">Dossiers de musique</p>
+                  <p class="row-desc">{{ folderMessage || (musicStore.musicFolders.length ? 'Les morceaux de tous ces dossiers forment ta bibliothèque.' : 'Aucun dossier choisi.') }}</p>
+                </div>
+                <button v-if="musicStore.musicFolders.length" class="btn btn--primary" :disabled="!!busy" @click="addFolder()">Ajouter un dossier…</button>
+                <button v-else class="btn btn--primary" @click="selectFolder()">Choisir un dossier…</button>
               </div>
-              <button class="btn btn--primary" @click="selectFolder()">{{ musicStore.musicFolder ? 'Changer…' : 'Choisir un dossier…' }}</button>
+              <ul v-if="musicStore.musicFolders.length" class="folder-list">
+                <li v-for="folder in musicStore.musicFolders" :key="folder" class="folder-item">
+                  <svg viewBox="0 0 24 24" fill="currentColor" class="size-4 flex-none" :class="isMissing(folder) ? 'text-amber-300' : 'text-white/50'" aria-hidden="true"><path d="M19.5 21a3 3 0 0 0 3-3v-4.5a3 3 0 0 0-3-3h-15a3 3 0 0 0-3 3V18a3 3 0 0 0 3 3h15ZM1.5 10.146V6a3 3 0 0 1 3-3h5.379a2.25 2.25 0 0 1 1.59.659l2.122 2.121c.14.141.331.22.53.22H19.5a3 3 0 0 1 3 3v1.146A4.483 4.483 0 0 0 19.5 9h-15a4.483 4.483 0 0 0-3 1.146Z" /></svg>
+                  <div class="min-w-0 flex-1">
+                    <p class="truncate font-mono text-[12px]" :title="folder">{{ folder }}</p>
+                    <p v-if="isMissing(folder)" class="text-[11px] text-amber-300">Introuvable : disque débranché, ou dossier déplacé ou renommé.</p>
+                  </div>
+                  <button
+                    class="btn btn--small"
+                    :disabled="!!busy || musicStore.musicFolders.length === 1"
+                    :title="musicStore.musicFolders.length === 1 ? 'Ajoute un autre dossier avant de retirer celui-ci' : 'Retirer ce dossier de la bibliothèque'"
+                    @click="removeFolder(folder)"
+                  >Retirer</button>
+                </li>
+              </ul>
             </div>
             <div class="settings-row">
               <div class="row-label">
@@ -23,22 +41,22 @@
             </div>
             <div class="settings-row">
               <div class="row-label">
-                <p class="row-title">Surveiller le dossier</p>
-                <p class="row-desc">Les morceaux ajoutés ou supprimés dans le dossier apparaissent sans relancer l'app.</p>
+                <p class="row-title">Surveiller les dossiers</p>
+                <p class="row-desc">Les morceaux ajoutés ou supprimés dans ces dossiers apparaissent sans relancer l'app.</p>
               </div>
               <button
                 role="switch" :aria-checked="musicStore.watchFolder"
                 :class="['switch', { 'is-on': musicStore.watchFolder }]"
                 @click="musicStore.setWatchFolder(!musicStore.watchFolder)"
-                aria-label="Surveiller le dossier de musique"
+                aria-label="Surveiller les dossiers de musique"
               ><span></span></button>
             </div>
             <div class="settings-row">
               <div class="row-label">
-                <p class="row-title">Réanalyser le dossier</p>
+                <p class="row-title">Réanalyser les dossiers</p>
                 <p class="row-desc">{{ rescanMessage || 'Cherche les morceaux ajoutés ou supprimés depuis la dernière analyse.' }}</p>
               </div>
-              <button class="btn" :disabled="busy || !musicStore.musicFolder" @click="rescan">
+              <button class="btn" :disabled="busy || !musicStore.musicFolders.length" @click="rescan">
                 {{ busy === 'rescan' ? 'Analyse…' : 'Réanalyser' }}
               </button>
             </div>
@@ -395,12 +413,46 @@ const selectFolder = async () => {
   isloading.value = false;
 
   if (files && files.length > 0) {
-    musicStore.musicFolder = commonFolder(files);
+    musicStore.setMusicFolders([commonFolder(files)], []);
     // Chargement progressif : naviguer vers /songs immédiatement
     // puis enrichir les métadonnées en arrière-plan
     await musicStore.loadTracksProgressively(files, () => {
       router.push('/songs');
     });
+  }
+};
+
+const folderMessage = ref('');
+const isMissing = (folder) => musicStore.missingFolders.includes(folder);
+const songCount = (n) => `${n} morceau${n > 1 ? 'x' : ''}`;
+const shortName = (folder) => folder.split(/[\\/]/).filter(Boolean).pop() || folder;
+
+const addFolder = async () => {
+  busy.value = 'folder';
+  try {
+    const result = await musicStore.addMusicFolder();
+    if (!result) return;
+    if (result.error === 'included') {
+      folderMessage.value = `« ${shortName(result.folder)} » est déjà inclus dans « ${shortName(result.parent)} ».`;
+      return;
+    }
+    const added = result.changes?.added.length || 0;
+    folderMessage.value = `« ${shortName(result.folder)} » ajouté : ${added ? songCount(added) + ' en plus' : 'aucun nouveau morceau'}.`
+      + (result.replaced ? ' Ses sous-dossiers déjà enregistrés ont été regroupés.' : '');
+  } finally {
+    busy.value = '';
+  }
+};
+
+const removeFolder = async (folder) => {
+  busy.value = 'folder';
+  try {
+    const result = await musicStore.removeMusicFolder(folder);
+    if (!result || result.error) return;
+    const removed = result.changes?.removed.length || 0;
+    folderMessage.value = `« ${shortName(folder)} » retiré : ${songCount(removed)} en moins. Les fichiers restent sur le disque.`;
+  } finally {
+    busy.value = '';
   }
 };
 
@@ -433,15 +485,19 @@ const rescan = async () => {
   try {
     const changes = await musicStore.rescanLibrary();
     if (changes.error) {
-      rescanMessage.value = 'Le dossier est introuvable. Choisis-en un autre avec « Changer… ».';
-    } else if (!changes.added.length && !changes.removed.length) {
-      rescanMessage.value = 'Aucun changement : la bibliothèque est à jour.';
+      rescanMessage.value = 'Aucun dossier n’est accessible. Rebranche le disque ou ajoute un autre dossier.';
     } else {
       const songs = (n, verb) => `${n} morceau${n > 1 ? 'x' : ''} ${verb}${n > 1 ? 's' : ''}`;
       const parts = [];
       if (changes.added.length) parts.push(songs(changes.added.length, 'ajouté'));
       if (changes.removed.length) parts.push(songs(changes.removed.length, 'retiré'));
-      rescanMessage.value = parts.join(', ') + '.';
+      const missing = changes.missing || [];
+      const missingText = missing.length === 1
+        ? `« ${shortName(missing[0])} » est introuvable : ses morceaux reviendront avec lui.`
+        : missing.length > 1 ? `${missing.length} dossiers sont introuvables : leurs morceaux reviendront avec eux.` : '';
+      rescanMessage.value = parts.length
+        ? [parts.join(', ') + '.', missingText].filter(Boolean).join(' ')
+        : missingText || 'Aucun changement : la bibliothèque est à jour.';
     }
   } finally {
     busy.value = '';
@@ -586,6 +642,13 @@ const playerPositions = [
 .btn--primary { background: var(--accent); }
 .btn--quiet { background: rgba(255, 255, 255, 0.1); }
 .btn:disabled { opacity: 0.4; cursor: default; filter: none; }
+.btn--small { padding: 0.25rem 0.65rem; font-size: 12px; background: rgba(255, 255, 255, 0.1); }
+
+.folder-list { display: flex; width: 100%; flex-direction: column; gap: 0.25rem; }
+.folder-item {
+  display: flex; align-items: center; gap: 0.65rem;
+  border-radius: 0.6rem; background: rgba(255, 255, 255, 0.05); padding: 0.5rem 0.6rem;
+}
 .btn:hover { filter: brightness(1.12); }
 
 /* Carte des paroles enregistrées, ouverte au-dessus des boutons */

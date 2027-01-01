@@ -161,6 +161,19 @@ export interface LibraryChanges {
   removed: string[];
   total?: number;
   error?: string;
+  /** Dossiers enregistrés mais introuvables lors de l'analyse. */
+  missing?: string[];
+}
+
+/** Réponse du processus principal après l'ajout ou le retrait d'un dossier. */
+export interface FolderChangeResult {
+  folders: string[];
+  changes?: LibraryChanges;
+  error?: 'included' | 'last';
+  folder?: string;
+  parent?: string;
+  /** Sous-dossiers déjà enregistrés, remplacés par le dossier ajouté. */
+  replaced?: number;
 }
 
 const savedPrefs = readJSON(PLAYBACK_PREFS_KEY, { volume: 0.5, shuffle: false, loop: false });
@@ -266,6 +279,10 @@ export const useMusicStore = defineStore("music", {
 
     // Dossier de musique en cours (affiché dans les réglages)
     musicFolder: '' as string,
+    /** Tous les dossiers dont les morceaux forment la bibliothèque. */
+    musicFolders: [] as string[],
+    /** Dossiers enregistrés mais introuvables (disque débranché, dossier renommé…). */
+    missingFolders: [] as string[],
 
     // Texte saisi dans la recherche de la barre latérale
     searchQuery: '',
@@ -586,6 +603,7 @@ export const useMusicStore = defineStore("music", {
      * Le morceau en cours reste jouable même si son fichier a disparu de la liste.
      */
     async applyLibraryChanges(changes: LibraryChanges) {
+      if (changes.missing) this.missingFolders = changes.missing.filter(f => this.musicFolders.includes(f));
       const removed = new Set(changes.removed || []);
       const known = new Set(this.tracks.map(t => t.src));
       const added = (changes.added || []).filter(f => !known.has(f.src));
@@ -627,9 +645,40 @@ export const useMusicStore = defineStore("music", {
       this.refreshPlaylistTracks();
     },
 
-    /** Relit le dossier et applique les différences. */
+    setMusicFolders(folders: string[], missing?: string[]) {
+      this.musicFolders = folders;
+      this.musicFolder = folders[0] || '';
+      if (missing) this.missingFolders = missing.filter(f => folders.includes(f));
+      else this.missingFolders = this.missingFolders.filter(f => folders.includes(f));
+    },
+
+    async loadMusicFolders() {
+      const folders = await electronApi()?.getMusicFolders?.();
+      if (Array.isArray(folders)) this.setMusicFolders(folders);
+    },
+
+    /** Ouvre le sélecteur, ajoute le dossier choisi et ses morceaux. null si annulé. */
+    async addMusicFolder(): Promise<FolderChangeResult | null> {
+      const result: FolderChangeResult | null = (await electronApi()?.addMusicFolder?.()) || null;
+      if (!result) return null;
+      this.setMusicFolders(result.folders, result.changes?.missing);
+      if (result.changes) await this.applyLibraryChanges(result.changes);
+      return result;
+    },
+
+    /** Retire un dossier : ses morceaux quittent la bibliothèque, les fichiers restent sur le disque. */
+    async removeMusicFolder(folder: string): Promise<FolderChangeResult | null> {
+      const result: FolderChangeResult | null = (await electronApi()?.removeMusicFolder?.(folder)) || null;
+      if (!result) return null;
+      this.setMusicFolders(result.folders, result.changes?.missing);
+      if (result.changes) await this.applyLibraryChanges(result.changes);
+      return result;
+    },
+
+    /** Relit les dossiers et applique les différences. */
     async rescanLibrary(): Promise<LibraryChanges> {
       const changes: LibraryChanges = (await electronApi()?.rescanFolder?.()) || { added: [], removed: [] };
+      if (changes.missing) this.missingFolders = changes.missing;
       if (!changes.error) {
         await this.applyLibraryChanges(changes);
         if (!changes.added.length && !changes.removed.length) {

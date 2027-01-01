@@ -25,6 +25,9 @@ contextBridge.exposeInMainWorld("electron", {
 
   // Bibliothèque : réanalyse, surveillance du dossier, cache des métadonnées
   rescanFolder: () => ipcRenderer.invoke('rescan-folder'),
+  getMusicFolders: () => ipcRenderer.invoke('get-music-folders'),
+  addMusicFolder: () => ipcRenderer.invoke('add-music-folder'),
+  removeMusicFolder: (folder) => ipcRenderer.invoke('remove-music-folder', folder),
   getWatchFolder: () => ipcRenderer.invoke('get-watch-folder'),
   setWatchFolder: (enabled) => ipcRenderer.invoke('set-watch-folder', enabled),
   clearMetadataCache: () => ipcRenderer.invoke('clear-metadata-cache'),

@@ -171,8 +171,8 @@ onMounted(async() => {
 
   const result = await window.electron.validateFolder();
   if (result?.valid) {
-    console.log("Dossier déjà sélectionné :", result.path);
-    musicStore.musicFolder = result.path;
+    console.log("Dossiers de musique :", result.folders || [result.path]);
+    musicStore.setMusicFolders(result.folders || [result.path], result.missing || []);
 
     // Chargement progressif : naviguer vers /songs immédiatement,
     // les métadonnées se chargent en arrière-plan
@@ -186,6 +186,9 @@ onMounted(async() => {
     });
   } else {
     console.log("Aucun dossier valide trouvé, l'utilisateur devra en sélectionner un.");
+    // Garder la liste visible dans les réglages, avec les dossiers introuvables signalés
+    await musicStore.loadMusicFolders();
+    if (result?.reason === 'missing') musicStore.missingFolders = [...musicStore.musicFolders];
     isloading.value = false
     router.push('/settings')
   }

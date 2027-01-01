@@ -253,6 +253,59 @@ describe('bibliothèque', () => {
     expect(changes.added).toHaveLength(1)
     expect(store.tracks.map(t => t.title)).toContain('E')
   })
+
+  it('ajoute un dossier et ses morceaux à la bibliothèque', async () => {
+    mockElectron()
+    ;(window as any).electron.addMusicFolder = vi.fn().mockResolvedValue({
+      folders: ['/music', '/downloads'], folder: '/downloads',
+      changes: { added: [{ title: 'D', src: 'file:///downloads/d.mp3' }], removed: [], total: 4, missing: [] },
+    })
+    const store = useMusicStore()
+    await store.loadTracksProgressively(files)
+    store.setMusicFolders(['/music'])
+    await store.addMusicFolder()
+    expect(store.musicFolders).toEqual(['/music', '/downloads'])
+    expect(store.musicFolder).toBe('/music')
+    expect(store.tracks.map(t => t.src)).toContain('file:///downloads/d.mp3')
+  })
+
+  it('retire un dossier sans perdre les favoris, qui reviennent avec lui', async () => {
+    mockElectron()
+    ;(window as any).electron.removeMusicFolder = vi.fn().mockResolvedValue({
+      folders: ['/music'],
+      changes: { added: [], removed: ['file:///downloads/d.mp3'], total: 3, missing: [] },
+    })
+    const store = useMusicStore()
+    await store.loadTracksProgressively([...files, { title: 'D', src: 'file:///downloads/d.mp3' }])
+    store.setMusicFolders(['/music', '/downloads'])
+    store.toggleFavorite('file:///downloads/d.mp3')
+    await store.removeMusicFolder('/downloads')
+    expect(store.musicFolders).toEqual(['/music'])
+    expect(store.tracks.map(t => t.src)).not.toContain('file:///downloads/d.mp3')
+    // La playlist garde le morceau : il revient si le dossier est rajouté
+    expect(store.isTrackFavorite('file:///downloads/d.mp3')).toBe(true)
+
+    ;(window as any).electron.addMusicFolder = vi.fn().mockResolvedValue({
+      folders: ['/music', '/downloads'], folder: '/downloads',
+      changes: { added: [{ title: 'D', src: 'file:///downloads/d.mp3' }], removed: [], total: 4, missing: [] },
+    })
+    await store.addMusicFolder()
+    expect(store.tracks.map(t => t.src)).toContain('file:///downloads/d.mp3')
+    expect(store.isTrackFavorite('file:///downloads/d.mp3')).toBe(true)
+  })
+
+  it('signale les dossiers introuvables sans toucher aux autres', async () => {
+    mockElectron()
+    ;(window as any).electron.rescanFolder = vi.fn().mockResolvedValue({
+      added: [], removed: [], total: 3, missing: ['/usb'],
+    })
+    const store = useMusicStore()
+    await store.loadTracksProgressively(files)
+    store.setMusicFolders(['/music', '/usb'])
+    await store.rescanLibrary()
+    expect(store.missingFolders).toEqual(['/usb'])
+    expect(store.tracks).toHaveLength(3)
+  })
 })
 
 describe('apparence', () => {
